@@ -1,0 +1,363 @@
+// موتور مکالمه: شروع تماس، هر نوبت گفتگو، پایان تماس و خلاصه‌سازی
+
+import { q, q1 } from "../db";
+import { cleanForSpeech, normalizePhone } from "../persian";
+import { getAgentSettings, getShop } from "../settings";
+import { getLlm, type ChatMessage } from "../providers/llm";
+import { notifyN8n } from "../n8n";
+import { buildSystemPrompt, SUMMARY_PROMPT } from "./prompt";
+import { runTool, toolsFor, type ToolContext } from "./tools";
+
+const MAX_TOOL_STEPS = 4;
+const HISTORY_LIMIT = 40;
+const FALLBACK_REPLY = "ببخشید، یک لحظه مشکلی پیش اومد. میشه دوباره بفرمایید؟";
+
+type CallRow = {
+  id: string;
+  channel: "web" | "phone";
+  caller_number: string | null;
+  customer_id: number | null;
+  status: "active" | "ended";
+  state: Record<string, unknown>;
+};
+
+type MessageRow = {
+  id: number;
+  role: "user" | "assistant" | "tool";
+  content: string;
+  tool_name: string | null;
+  tool_args: Record<string, unknown> | null;
+  tool_result: Record<string, unknown> | null;
+};
+
+export type Timings = { stt_ms?: number; llm_ms?: number; tts_ms?: number };
+
+// ---------- شروع تماس ----------
+
+export async function startCall(opts: { channel: "web" | "phone"; callerNumber?: string | null }) {
+  await closeStaleCalls();
+  const callerNumber = normalizePhone(opts.callerNumber ?? null) ?? (opts.callerNumber?.trim() || null);
+  const customer = callerNumber
+    ? await q1<{ id: number }>("SELECT id FROM customers WHERE phone = $1", [callerNumber])
+    : null;
+  if (customer) await q("UPDATE customers SET last_contact_at = now() WHERE id = $1", [customer.id]);
+
+  const call = await q1<{ id: string }>(
+    "INSERT INTO calls (channel, caller_number, customer_id) VALUES ($1, $2, $3) RETURNING id",
+    [opts.channel, callerNumber, customer?.id ?? null],
+  );
+  if (!call) throw new Error("ایجاد تماس ناموفق بود");
+
+  const [agent, shop] = await Promise.all([getAgentSettings(), getShop()]);
+  const greeting = agent.greeting.replace(/\{shop\}/g, shop.name);
+  await q("INSERT INTO call_messages (call_id, role, content) VALUES ($1, 'assistant', $2)", [call.id, greeting]);
+  return { callId: call.id, greeting };
+}
+
+// ---------- یک نوبت گفتگو ----------
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  const cleaned = text.replace(/```(?:json)?/gi, "").trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  const candidate = cleaned.slice(start, end + 1);
+  for (const attempt of [candidate, candidate.replace(/,\s*([}\]])/g, "$1")]) {
+    try {
+      const v = JSON.parse(attempt);
+      if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+    } catch {
+      /* ادامه */
+    }
+  }
+  return null;
+}
+
+function toolResultText(name: string, result: unknown, limit = 3500): string {
+  let s = JSON.stringify(result);
+  if (s.length > limit) s = s.slice(0, limit) + "…";
+  return `[نتیجه‌ی ابزار ${name}]: ${s}`;
+}
+
+/** پیام‌های ذخیره‌شده را به فرمت مدل تبدیل می‌کند */
+function historyToMessages(rows: MessageRow[], mode: "native" | "json"): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  rows.forEach((r, idx) => {
+    const isOld = idx < rows.length - 8;
+    if (r.role === "user") out.push({ role: "user", content: r.content });
+    else if (r.role === "assistant") {
+      out.push({
+        role: "assistant",
+        content: mode === "json" ? JSON.stringify({ type: "reply", text: r.content, end_call: false }) : r.content,
+      });
+    } else if (r.role === "tool" && r.tool_name) {
+      const args = r.tool_args ?? {};
+      const result = r.tool_result ?? {};
+      if (mode === "native") {
+        const id = `call_${r.id}`;
+        out.push({ role: "assistant", content: "", tool_calls: [{ id, name: r.tool_name, arguments: JSON.stringify(args) }] });
+        out.push({ role: "tool", tool_call_id: id, name: r.tool_name, content: JSON.stringify(result).slice(0, isOld ? 1500 : 3500) });
+      } else {
+        out.push({ role: "assistant", content: JSON.stringify({ type: "tool", name: r.tool_name, args }) });
+        out.push({ role: "user", content: toolResultText(r.tool_name, result, isOld ? 1500 : 3500) });
+      }
+    }
+  });
+  return out;
+}
+
+async function loadCallContext(call: CallRow) {
+  let customerName: string | null = null;
+  let previousCalls = 0;
+  let previousSummary: string | null = null;
+  if (call.customer_id) {
+    const c = await q1<{ name: string | null }>("SELECT name FROM customers WHERE id = $1", [call.customer_id]);
+    customerName = c?.name ?? null;
+    const prev = await q<{ summary: string | null }>(
+      `SELECT summary FROM calls WHERE customer_id = $1 AND id <> $2 ORDER BY started_at DESC`,
+      [call.customer_id, call.id],
+    );
+    previousCalls = prev.length;
+    previousSummary = prev.find((p) => p.summary)?.summary ?? null;
+  }
+  return { customerName, previousCalls, previousSummary };
+}
+
+export async function runTurn(
+  callId: string,
+  userText: string,
+  timings: Timings = {},
+): Promise<{ reply: string; endCall: boolean }> {
+  const call = await q1<CallRow>("SELECT * FROM calls WHERE id = $1", [callId]);
+  if (!call) throw new Error("تماس پیدا نشد");
+  if (call.status === "ended") return { reply: "", endCall: true };
+
+  await q("INSERT INTO call_messages (call_id, role, content, stt_ms) VALUES ($1, 'user', $2, $3)", [
+    callId,
+    userText,
+    timings.stt_ms ?? null,
+  ]);
+
+  const llm = getLlm();
+  const mode = llm.toolMode;
+  const ctx: ToolContext = { callId, channel: call.channel, callerNumber: call.caller_number };
+
+  const rows = (
+    await q<MessageRow>(
+      `SELECT id, role, content, tool_name, tool_args, tool_result FROM call_messages
+        WHERE call_id = $1 ORDER BY id DESC LIMIT ${HISTORY_LIMIT}`,
+      [callId],
+    )
+  ).reverse();
+
+  const extra = await loadCallContext(call);
+  const system = await buildSystemPrompt(mode, {
+    channel: call.channel,
+    callerNumber: call.caller_number,
+    state: call.state ?? {},
+    ...extra,
+  });
+  const messages: ChatMessage[] = [{ role: "system", content: system }, ...historyToMessages(rows, mode)];
+  const tools = mode === "native" ? toolsFor("native").map(({ name, description, parameters }) => ({ name, description, parameters })) : undefined;
+
+  let reply = "";
+  let endCall = false;
+  const t0 = Date.now();
+  try {
+    for (let step = 0; step <= MAX_TOOL_STEPS && !reply; step++) {
+      const res = await llm.chat({ messages, tools });
+
+      if (mode === "native") {
+        if (res.toolCalls.length && step < MAX_TOOL_STEPS) {
+          messages.push({ role: "assistant", content: res.content, tool_calls: res.toolCalls });
+          for (const tc of res.toolCalls) {
+            let args: Record<string, unknown> = {};
+            try {
+              args = JSON.parse(tc.arguments || "{}");
+            } catch {
+              /* ورودی خراب */
+            }
+            const result = await runTool(tc.name, args, ctx);
+            if (tc.name === "end_call") endCall = true;
+            await saveToolMessage(callId, tc.name, args, result);
+            messages.push({ role: "tool", tool_call_id: tc.id, name: tc.name, content: JSON.stringify(result) });
+          }
+          if (endCall && res.content.trim()) reply = res.content;
+          continue;
+        }
+        reply = res.content;
+        break;
+      }
+
+      const parsed = parseJsonObject(res.content);
+      if (parsed?.type === "tool" && typeof parsed.name === "string" && step < MAX_TOOL_STEPS) {
+        const args = (parsed.args && typeof parsed.args === "object" ? parsed.args : {}) as Record<string, unknown>;
+        const result = await runTool(parsed.name, args, ctx);
+        await saveToolMessage(callId, parsed.name, args, result);
+        messages.push({ role: "assistant", content: JSON.stringify({ type: "tool", name: parsed.name, args }) });
+        messages.push({ role: "user", content: toolResultText(parsed.name, result) });
+        continue;
+      }
+      if (parsed && typeof parsed.text === "string") {
+        reply = parsed.text;
+        endCall = parsed.end_call === true;
+      } else if (!parsed) {
+        reply = res.content; // مدل JSON نداد؛ خود متن را بگو
+      }
+      break;
+    }
+  } catch (e) {
+    console.error("LLM error", e);
+  }
+
+  reply = cleanForSpeech(reply) || FALLBACK_REPLY;
+  const llmMs = Date.now() - t0;
+  timings.llm_ms = llmMs;
+  await q("INSERT INTO call_messages (call_id, role, content, llm_ms) VALUES ($1, 'assistant', $2, $3)", [
+    callId,
+    reply,
+    llmMs,
+  ]);
+  await q("UPDATE calls SET turns = turns + 1, last_activity_at = now() WHERE id = $1", [callId]);
+  return { reply, endCall };
+}
+
+async function saveToolMessage(callId: string, name: string, args: unknown, result: unknown) {
+  await q(
+    "INSERT INTO call_messages (call_id, role, content, tool_name, tool_args, tool_result) VALUES ($1, 'tool', '', $2, $3, $4)",
+    [callId, name, JSON.stringify(args ?? {}), JSON.stringify(result ?? {})],
+  );
+}
+
+/** زمان پاسخ صوتی را روی آخرین پیام دستیار ثبت می‌کند */
+export async function recordTtsTiming(callId: string, ttsMs: number) {
+  await q(
+    `UPDATE call_messages SET tts_ms = $2 WHERE id = (
+       SELECT id FROM call_messages WHERE call_id = $1 AND role = 'assistant' ORDER BY id DESC LIMIT 1)`,
+    [callId, ttsMs],
+  );
+}
+
+// ---------- پایان تماس ----------
+
+async function decideOutcome(callId: string, userTurns: number): Promise<string> {
+  const r = await q1<{ a: number; s: number; c: number; l: number }>(
+    `SELECT (SELECT count(*)::int FROM appointments WHERE call_id = $1) AS a,
+            (SELECT count(*)::int FROM sell_requests WHERE call_id = $1) AS s,
+            (SELECT count(*)::int FROM callback_requests WHERE call_id = $1) AS c,
+            (SELECT count(*)::int FROM car_requests WHERE call_id = $1) AS l`,
+    [callId],
+  );
+  if (r?.a) return "appointment";
+  if (r?.s) return "sell_request";
+  if (r?.c) return "callback";
+  if (r?.l) return "lead";
+  return userTurns > 0 ? "info" : "no_interaction";
+}
+
+async function summarize(callId: string): Promise<{ summary: string | null; interest: string | null }> {
+  const rows = await q<MessageRow>(
+    "SELECT id, role, content, tool_name, tool_args, tool_result FROM call_messages WHERE call_id = $1 ORDER BY id",
+    [callId],
+  );
+  const transcript = rows
+    .map((r) => {
+      if (r.role === "user") return `مشتری: ${r.content}`;
+      if (r.role === "assistant") return `دستیار: ${r.content}`;
+      if (r.tool_name && r.tool_name !== "search_cars" && r.tool_name !== "get_car_details") {
+        return `[ثبت ${r.tool_name}: ${JSON.stringify(r.tool_args)}]`;
+      }
+      return "";
+    })
+    .filter(Boolean)
+    .join("\n")
+    .slice(-12000);
+  try {
+    const res = await getLlm().chat({
+      messages: [
+        { role: "system", content: SUMMARY_PROMPT },
+        { role: "user", content: transcript },
+      ],
+      maxTokens: 400,
+      temperature: 0.2,
+    });
+    const parsed = parseJsonObject(res.content);
+    const summary = typeof parsed?.summary === "string" ? parsed.summary : res.content.trim().slice(0, 600) || null;
+    const interest = ["hot", "warm", "cold"].includes(String(parsed?.interest_level)) ? String(parsed?.interest_level) : null;
+    return { summary, interest };
+  } catch (e) {
+    console.error("summary failed", e);
+    return { summary: null, interest: null };
+  }
+}
+
+export async function endCall(callId: string): Promise<boolean> {
+  const ended = await q1<{ id: string }>(
+    `UPDATE calls SET status = 'ended', ended_at = now(),
+            duration_sec = GREATEST(0, EXTRACT(EPOCH FROM (now() - started_at))::int)
+      WHERE id = $1 AND status = 'active' RETURNING id`,
+    [callId],
+  );
+  if (!ended) return false;
+
+  const userTurns =
+    (await q1<{ n: number }>("SELECT count(*)::int AS n FROM call_messages WHERE call_id = $1 AND role = 'user'", [callId]))
+      ?.n ?? 0;
+  const outcome = await decideOutcome(callId, userTurns);
+  let summary: string | null = null;
+  let interest: string | null = outcome === "appointment" ? "hot" : null;
+  if (userTurns > 0) {
+    const s = await summarize(callId);
+    summary = s.summary;
+    interest = interest ?? s.interest;
+  }
+  await q("UPDATE calls SET outcome = $2, summary = $3, interest_level = $4 WHERE id = $1", [
+    callId,
+    outcome,
+    summary,
+    interest,
+  ]);
+
+  if (userTurns > 0) await notifyCallEnded(callId);
+  return true;
+}
+
+/** اطلاعات کامل تماس را برای n8n می‌فرستد (پیامک تأیید وقت، اعلان به فروشنده و ...) */
+async function notifyCallEnded(callId: string) {
+  const call = await q1(
+    `SELECT c.id, c.channel, c.caller_number, c.started_at, c.duration_sec, c.outcome, c.interest_level, c.summary,
+            cu.name AS customer_name, cu.phone AS customer_phone
+       FROM calls c LEFT JOIN customers cu ON cu.id = c.customer_id WHERE c.id = $1`,
+    [callId],
+  );
+  const [appointments, callbacks, sellRequests, carRequests, shop] = await Promise.all([
+    q(
+      `SELECT a.id, a.kind, a.scheduled_at, cr.code AS car_code,
+              cr.brand || ' ' || cr.model AS car_title
+         FROM appointments a LEFT JOIN cars cr ON cr.id = a.car_id WHERE a.call_id = $1`,
+      [callId],
+    ),
+    q("SELECT id, reason, priority, preferred_time FROM callback_requests WHERE call_id = $1", [callId]),
+    q("SELECT * FROM sell_requests WHERE call_id = $1", [callId]),
+    q("SELECT * FROM car_requests WHERE call_id = $1", [callId]),
+    getShop(),
+  ]);
+  await notifyN8n("call-ended", {
+    call,
+    appointments,
+    callbacks,
+    sellRequests,
+    carRequests,
+    shop: { name: shop.name, address: shop.address, phone: shop.phone, salesPhone: shop.salesPhone, managerPhone: shop.managerPhone },
+  });
+}
+
+/** تماس‌هایی که بیش از ۱۰ دقیقه بی‌فعالیت مانده‌اند را می‌بندد (مثلاً وقتی کاربر صفحه را بسته) */
+export async function closeStaleCalls() {
+  const stale = await q<{ id: string }>(
+    "SELECT id FROM calls WHERE status = 'active' AND last_activity_at < now() - interval '10 minutes' LIMIT 20",
+  );
+  for (const s of stale) {
+    await endCall(s.id).catch((e) => console.error("closeStaleCalls", e));
+  }
+}

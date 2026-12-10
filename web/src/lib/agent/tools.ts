@@ -1,0 +1,614 @@
+// ابزارهایی که ایجنت در طول مکالمه صدا می‌زند.
+// همه‌ی داده‌ها (قیمت، موجودی، وقت‌ها) مستقیماً از دیتابیس می‌آیند تا مدل چیزی از خودش نسازد.
+
+import { q, q1 } from "../db";
+import {
+  mileageToWords,
+  normalizeFa,
+  normalizePhone,
+  phoneToWords,
+  timeToWords,
+  toFaDigits,
+  tomanToWords,
+} from "../persian";
+import { jalaliDate, minutesToHHMM, parseHours, tehranParts, tehranToDate } from "../calendar";
+import { getShop } from "../settings";
+import type { ToolSpec } from "../providers/llm";
+
+export type ToolContext = {
+  callId: string;
+  channel: "web" | "phone";
+  callerNumber: string | null;
+};
+
+type Args = Record<string, unknown>;
+type ToolResult = Record<string, unknown>;
+
+type Tool = ToolSpec & { run: (args: Args, ctx: ToolContext) => Promise<ToolResult> };
+
+// ---------- کمک‌تابع‌ها ----------
+
+function str(v: unknown): string | undefined {
+  if (v == null) return undefined;
+  const s = String(v).trim();
+  return s ? s : undefined;
+}
+
+/** عدد را از ورودی مدل می‌خواند (عدد، رشته با ارقام فارسی یا کاما) */
+function num(v: unknown): number | undefined {
+  if (v == null || v === "") return undefined;
+  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+  const n = Number(normalizeFa(String(v)).replace(/[,٬\s]/g, ""));
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function bool(v: unknown): boolean | undefined {
+  if (v == null) return undefined;
+  if (typeof v === "boolean") return v;
+  const s = String(v).toLowerCase();
+  if (["true", "1", "yes", "بله"].includes(s)) return true;
+  if (["false", "0", "no", "خیر"].includes(s)) return false;
+  return undefined;
+}
+
+type CarRow = {
+  id: number;
+  code: string;
+  brand: string;
+  model: string;
+  trim: string | null;
+  year: number | null;
+  color: string | null;
+  mileage_km: number | null;
+  gearbox: string | null;
+  fuel: string | null;
+  body_type: string | null;
+  condition: string | null;
+  body_status: string | null;
+  price_toman: number | null;
+  negotiable: boolean;
+  installment: boolean;
+  status: string;
+  description: string | null;
+};
+
+function carTitle(c: CarRow): string {
+  return [c.brand, c.model, c.trim].filter(Boolean).join(" ");
+}
+
+/** خلاصه‌ی خودرو برای مدل: متن‌های آماده‌ی گفتن کنار داده‌ی خام */
+function carForAgent(c: CarRow, detailed = false) {
+  return {
+    code: c.code,
+    title: carTitle(c),
+    year: c.year,
+    color: c.color,
+    mileage_text: mileageToWords(c.mileage_km),
+    gearbox: c.gearbox,
+    fuel: c.fuel,
+    body_type: c.body_type,
+    condition: c.condition,
+    body_status: c.body_status,
+    price_toman: c.price_toman,
+    price_text: tomanToWords(c.price_toman),
+    negotiable: c.negotiable,
+    installment: c.installment,
+    status: c.status === "reserved" ? "رزرو شده" : "موجود",
+    ...(detailed ? { description: c.description } : {}),
+  };
+}
+
+async function updateCallState(callId: string, patch: Record<string, unknown>) {
+  await q(`UPDATE calls SET state = state || $2::jsonb, last_activity_at = now() WHERE id = $1`, [
+    callId,
+    JSON.stringify(patch),
+  ]);
+}
+
+/** مشتری را بر اساس شماره پیدا یا ایجاد می‌کند و به تماس وصل می‌کند */
+async function ensureCustomer(
+  ctx: ToolContext,
+  name?: string,
+  phoneRaw?: string,
+): Promise<{ id: number | null; phone: string | null; error?: string }> {
+  let phone: string | null = null;
+  if (phoneRaw) {
+    phone = normalizePhone(phoneRaw);
+    if (!phone) return { id: null, phone: null, error: "شماره معتبر نیست؛ دوباره و رقم به رقم بپرس" };
+  }
+  const call = await q1<{ customer_id: number | null; caller_number: string | null }>(
+    "SELECT customer_id, caller_number FROM calls WHERE id = $1",
+    [ctx.callId],
+  );
+  if (!phone && call?.caller_number) phone = normalizePhone(call.caller_number);
+
+  let customerId = call?.customer_id ?? null;
+  // شماره‌ای که قبلاً در همین تماس ثبت شده
+  if (!phone && customerId) {
+    const known = await q1<{ phone: string | null }>("SELECT phone FROM customers WHERE id = $1", [customerId]);
+    phone = known?.phone ?? null;
+  }
+  if (phone) {
+    const row = await q1<{ id: number }>(
+      `INSERT INTO customers (phone, name) VALUES ($1, $2)
+       ON CONFLICT (phone) DO UPDATE
+         SET name = COALESCE(EXCLUDED.name, customers.name), last_contact_at = now()
+       RETURNING id`,
+      [phone, name ?? null],
+    );
+    customerId = row?.id ?? customerId;
+  } else if (customerId && name) {
+    await q("UPDATE customers SET name = $2, last_contact_at = now() WHERE id = $1", [customerId, name]);
+  } else if (!customerId && name) {
+    const row = await q1<{ id: number }>("INSERT INTO customers (name) VALUES ($1) RETURNING id", [name]);
+    customerId = row?.id ?? null;
+  }
+  if (customerId) {
+    await q("UPDATE calls SET customer_id = $2 WHERE id = $1", [ctx.callId, customerId]);
+    // درخواست‌های قبلی همین تماس را هم به این مشتری وصل کن
+    for (const table of ["car_requests", "appointments", "sell_requests", "callback_requests"]) {
+      await q(`UPDATE ${table} SET customer_id = $2 WHERE call_id = $1 AND customer_id IS NULL`, [
+        ctx.callId,
+        customerId,
+      ]);
+    }
+  }
+  return { id: customerId, phone };
+}
+
+type Need = {
+  budget_min: number | null;
+  budget_max: number | null;
+  brand: string | null;
+  model: string | null;
+  body_type: string | null;
+  condition: string | null;
+  gearbox: string | null;
+  year_min: number | null;
+  payment_method: string | null;
+  usage: string | null;
+  notes: string | null;
+};
+
+function needFromArgs(args: Args): Need {
+  return {
+    budget_min: num(args.budget_min) ?? null,
+    budget_max: num(args.budget_max) ?? null,
+    brand: str(args.brand) ?? null,
+    model: str(args.model) ?? null,
+    body_type: str(args.body_type) ?? null,
+    condition: str(args.condition) ?? null,
+    gearbox: str(args.gearbox) ?? null,
+    year_min: num(args.year_min) ?? null,
+    payment_method: str(args.payment_method) ?? null,
+    usage: str(args.usage) ?? null,
+    notes: str(args.notes) ?? null,
+  };
+}
+
+/** نیاز مشتری را برای این تماس ثبت یا به‌روز می‌کند (یک درخواست خرید برای هر تماس) */
+async function upsertNeed(ctx: ToolContext, customerId: number | null, need: Need): Promise<boolean> {
+  if (!Object.values(need).some((v) => v != null)) return false;
+  const existing = await q1<{ id: number }>("SELECT id FROM car_requests WHERE call_id = $1", [ctx.callId]);
+  if (existing) {
+    await q(
+      `UPDATE car_requests SET
+         budget_min = COALESCE($2, budget_min), budget_max = COALESCE($3, budget_max),
+         brand = COALESCE($4, brand), model = COALESCE($5, model), body_type = COALESCE($6, body_type),
+         condition = COALESCE($7, condition), gearbox = COALESCE($8, gearbox), year_min = COALESCE($9, year_min),
+         payment_method = COALESCE($10, payment_method), usage = COALESCE($11, usage),
+         notes = COALESCE($12, notes), customer_id = COALESCE(customer_id, $13), updated_at = now()
+       WHERE id = $1`,
+      [existing.id, ...Object.values(need), customerId],
+    );
+  } else {
+    const call = await q1<{ customer_id: number | null }>("SELECT customer_id FROM calls WHERE id = $1", [ctx.callId]);
+    await q(
+      `INSERT INTO car_requests (call_id, customer_id, budget_min, budget_max, brand, model, body_type,
+         condition, gearbox, year_min, payment_method, usage, notes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [ctx.callId, customerId ?? call?.customer_id ?? null, ...Object.values(need)],
+    );
+  }
+  return true;
+}
+
+// ---------- ابزارها ----------
+
+const searchCars: Tool = {
+  name: "search_cars",
+  description:
+    "جستجوی خودروهای موجود در نمایشگاه. قبل از معرفی هر خودرو یا گفتن هر قیمتی این ابزار را صدا بزن. بودجه را به عدد کامل تومان بده.",
+  parameters: {
+    type: "object",
+    properties: {
+      query: { type: "string", description: "برند یا مدل، مثل «پژو ۲۰۷» یا «تارا» یا «تویوتا»" },
+      budget_min: { type: "number", description: "حداقل بودجه به تومان، مثلاً 700000000" },
+      budget_max: { type: "number", description: "حداکثر بودجه به تومان، مثلاً 1000000000" },
+      body_type: { type: "string", description: "سدان، هاچبک، شاسی‌بلند، کراس‌اوور یا وانت" },
+      gearbox: { type: "string", description: "دنده‌ای یا اتوماتیک" },
+      fuel: { type: "string", description: "بنزینی، دوگانه‌سوز، هیبرید، برقی، دیزل" },
+      condition: { type: "string", description: "صفر یا کارکرده" },
+      year_min: { type: "number", description: "حداقل سال ساخت" },
+      year_max: { type: "number", description: "حداکثر سال ساخت" },
+      max_mileage: { type: "number", description: "حداکثر کارکرد به کیلومتر" },
+      installment: { type: "boolean", description: "فقط خودروهایی که فروش اقساطی دارند" },
+    },
+    additionalProperties: false,
+  },
+  async run(args, ctx) {
+    const where: string[] = ["status IN ('available', 'reserved')"];
+    const params: unknown[] = [];
+    const p = (v: unknown) => {
+      params.push(v);
+      return `$${params.length}`;
+    };
+
+    const query = str(args.query);
+    const words = query ? normalizeFa(query).split(" ").filter((w) => w.length > 0) : [];
+    for (const w of words) where.push(`search_text LIKE ${p(`%${w}%`)}`);
+
+    const budgetMin = num(args.budget_min);
+    const budgetMax = num(args.budget_max);
+    if (budgetMin) where.push(`price_toman >= ${p(Math.floor(budgetMin * 0.95))}`);
+    if (budgetMax) where.push(`price_toman <= ${p(Math.ceil(budgetMax * 1.05))}`);
+
+    for (const field of ["body_type", "gearbox", "fuel", "condition"] as const) {
+      const v = str(args[field]);
+      if (v) where.push(`normalize_fa(${field}) LIKE ${p(`%${normalizeFa(v)}%`)}`);
+    }
+    const yearMin = num(args.year_min);
+    const yearMax = num(args.year_max);
+    if (yearMin) where.push(`year >= ${p(yearMin)}`);
+    if (yearMax) where.push(`year <= ${p(yearMax)}`);
+    const maxMileage = num(args.max_mileage);
+    if (maxMileage != null) where.push(`COALESCE(mileage_km, 0) <= ${p(maxMileage)}`);
+    if (bool(args.installment)) where.push("installment = true");
+
+    // با بودجه: گران‌ترین گزینه‌های داخل بودجه اول؛ بدون بودجه: ارزان‌ترها اول
+    const order = budgetMax ? "price_toman DESC NULLS LAST" : "price_toman ASC NULLS LAST";
+    let cars = await q<CarRow>(`SELECT * FROM cars WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT 5`, params);
+
+    // اگر با کلمات دقیق چیزی پیدا نشد، جستجوی تقریبی روی نام
+    let fuzzy = false;
+    if (!cars.length && query) {
+      const rest = where.filter((w) => !w.startsWith("search_text LIKE"));
+      const restParams = params.slice(words.length);
+      // شماره‌ی پارامترها را بعد از حذف شرط‌های کلمه‌ای دوباره تنظیم کن
+      const renumbered = rest.map((w) => w.replace(/\$(\d+)/g, (_, n) => `$${Number(n) - words.length}`));
+      restParams.push(normalizeFa(query));
+      const qi = restParams.length;
+      cars = await q<CarRow>(
+        `SELECT * FROM cars WHERE ${renumbered.join(" AND ")}
+           AND word_similarity($${qi}, search_text) > 0.35
+         ORDER BY word_similarity($${qi}, search_text) DESC LIMIT 5`,
+        restParams,
+      );
+      fuzzy = cars.length > 0;
+    }
+
+    const result: ToolResult = {
+      count: cars.length,
+      cars: cars.map((c) => carForAgent(c)),
+    };
+    if (fuzzy) result.note = "نتیجه‌ی دقیق پیدا نشد؛ این‌ها نزدیک‌ترین نام‌ها هستند.";
+
+    // اگر در بودجه چیزی نبود، نزدیک‌ترین گزینه‌ها بالا و پایین بودجه
+    if (!cars.length && budgetMax) {
+      const above = await q<CarRow>(
+        `SELECT * FROM cars WHERE status = 'available' AND price_toman > $1 ORDER BY price_toman ASC LIMIT 2`,
+        [budgetMax],
+      );
+      const below = await q<CarRow>(
+        `SELECT * FROM cars WHERE status = 'available' AND price_toman <= $1 ORDER BY price_toman DESC LIMIT 2`,
+        [budgetMax],
+      );
+      result.alternatives_above_budget = above.map((c) => carForAgent(c));
+      result.alternatives_within_budget_other_types = below.map((c) => carForAgent(c));
+      result.hint =
+        "در این بودجه با این مشخصات خودرویی نداریم. صادقانه بگو، نزدیک‌ترین گزینه‌ها را پیشنهاد بده و بپرس آیا درخواستش ثبت شود تا با رسیدن خودروی مناسب خبرش کنیم.";
+    }
+
+    // جستجوی مشتری همان نیاز اوست؛ به عنوان درخواست خرید ثبت می‌شود تا فروشنده پیگیری کند
+    if (budgetMin || budgetMax || query || args.body_type || args.gearbox || args.condition) {
+      await upsertNeed(ctx, null, {
+        ...needFromArgs({}),
+        budget_min: budgetMin ?? null,
+        budget_max: budgetMax ?? null,
+        brand: query ?? null,
+        body_type: str(args.body_type) ?? null,
+        gearbox: str(args.gearbox) ?? null,
+        condition: str(args.condition) ?? null,
+        year_min: yearMin ?? null,
+      });
+    }
+
+    await updateCallState(ctx.callId, {
+      last_search: Object.fromEntries(Object.entries(args).filter(([, v]) => v != null && v !== "")),
+      last_results: cars.map((c) => c.code),
+    });
+    return result;
+  },
+};
+
+const getCarDetails: Tool = {
+  name: "get_car_details",
+  description: "جزئیات کامل یک خودرو با کد آن (کد را از نتیجه‌ی search_cars بردار).",
+  parameters: {
+    type: "object",
+    properties: { code: { type: "string", description: "کد خودرو" } },
+    required: ["code"],
+    additionalProperties: false,
+  },
+  async run(args) {
+    const code = str(args.code);
+    if (!code) return { error: "کد خودرو لازم است" };
+    const car = await q1<CarRow>("SELECT * FROM cars WHERE lower(code) = lower($1)", [code]);
+    if (!car) return { error: "خودرویی با این کد پیدا نشد" };
+    if (car.status === "sold" || car.status === "hidden") return { error: "این خودرو دیگر موجود نیست" };
+    return { car: carForAgent(car, true) };
+  },
+};
+
+const saveCustomerInfo: Tool = {
+  name: "save_customer_info",
+  description:
+    "ثبت نام، شماره‌ی موبایل و نیاز مشتری (بودجه و مشخصات خودروی مورد نظر). هر وقت اطلاعات تازه‌ای از مشتری گرفتی صدا بزن. اگر خودروی مورد نظر موجود نبود، با این ابزار درخواستش ثبت می‌شود تا بعداً خبرش کنیم.",
+  parameters: {
+    type: "object",
+    properties: {
+      name: { type: "string", description: "نام مشتری" },
+      phone: { type: "string", description: "شماره‌ی موبایل، مثل 09121234567" },
+      budget_min: { type: "number", description: "حداقل بودجه به تومان" },
+      budget_max: { type: "number", description: "حداکثر بودجه به تومان" },
+      brand: { type: "string" },
+      model: { type: "string" },
+      body_type: { type: "string" },
+      condition: { type: "string", description: "صفر یا کارکرده" },
+      gearbox: { type: "string" },
+      year_min: { type: "number" },
+      payment_method: { type: "string", description: "نقدی، اقساطی یا معاوضه" },
+      usage: { type: "string", description: "کاربرد: شهری، خانوادگی، سفر، کار، تاکسی اینترنتی ..." },
+      notes: { type: "string", description: "توضیحات دیگر" },
+      notify_when_available: {
+        type: "boolean",
+        description: "true اگر مشتری خواست با رسیدن خودروی مناسب خبرش کنیم",
+      },
+    },
+    additionalProperties: false,
+  },
+  async run(args, ctx) {
+    const cust = await ensureCustomer(ctx, str(args.name), str(args.phone));
+    if (cust.error) return { ok: false, error: cust.error };
+
+    const need = needFromArgs(args);
+    const hasNeed = await upsertNeed(ctx, cust.id, need);
+    if (bool(args.notify_when_available)) {
+      await q("UPDATE car_requests SET notes = COALESCE(notes || ' — ', '') || $2 WHERE call_id = $1", [
+        ctx.callId,
+        "مشتری خواسته با رسیدن خودروی مناسب خبرش کنیم",
+      ]);
+    }
+    await updateCallState(ctx.callId, {
+      ...(str(args.name) ? { customer_name: str(args.name) } : {}),
+      ...(cust.phone ? { customer_phone: cust.phone } : {}),
+      ...(hasNeed ? { need: Object.fromEntries(Object.entries(need).filter(([, v]) => v != null)) } : {}),
+    });
+    return {
+      ok: true,
+      phone: cust.phone,
+      phone_spoken: cust.phone ? phoneToWords(cust.phone) : null,
+      saved_need: hasNeed,
+      ...(cust.phone ? {} : { hint: "شماره‌ی موبایل مشتری هنوز ثبت نشده" }),
+    };
+  },
+};
+
+const bookAppointment: Tool = {
+  name: "book_appointment",
+  description:
+    "ثبت وقت بازدید حضوری، تست‌درایو یا کارشناسی خودروی مشتری. تاریخ را به شکل میلادی YYYY-MM-DD از جدول «روزهای پیش رو» و ساعت را HH:mm بده. شماره‌ی موبایل مشتری لازم است.",
+  parameters: {
+    type: "object",
+    properties: {
+      date: { type: "string", description: "تاریخ میلادی، مثل 2026-12-13" },
+      time: { type: "string", description: "ساعت ۲۴ ساعته، مثل 10:30 یا 16:00" },
+      kind: {
+        type: "string",
+        enum: ["visit", "test_drive", "inspection"],
+        description: "visit=بازدید، test_drive=تست‌درایو، inspection=کارشناسی خودروی مشتری",
+      },
+      car_code: { type: "string", description: "کد خودروی مورد نظر (اختیاری)" },
+      name: { type: "string" },
+      phone: { type: "string" },
+      notes: { type: "string" },
+    },
+    required: ["date", "time"],
+    additionalProperties: false,
+  },
+  async run(args, ctx) {
+    const shop = await getShop();
+    const date = str(args.date) ?? "";
+    const time = normalizeFa(str(args.time) ?? "").replace(/^(\d):/, "0$1:");
+    const when = tehranToDate(date, time);
+    if (!when) return { ok: false, error: "تاریخ یا ساعت نامعتبر است" };
+    if (when.getTime() < Date.now() + 15 * 60000) return { ok: false, error: "این زمان گذشته یا خیلی نزدیک است" };
+    if (when.getTime() > Date.now() + 30 * 86400000) return { ok: false, error: "فقط تا ۳۰ روز آینده وقت می‌دهیم" };
+
+    const parts = tehranParts(when);
+    const hours = parseHours(shop.hours[parts.weekday]);
+    const [hh, mm] = time.split(":").map(Number);
+    const minutes = hh * 60 + mm;
+    const slot = shop.appointmentSlotMinutes || 30;
+
+    const freeSlots = async (): Promise<string[]> => {
+      const out: string[] = [];
+      if (!hours) return out;
+      for (let t = Math.max(hours.open, minutes - 120); t + slot <= hours.close && out.length < 4; t += slot) {
+        const d = tehranToDate(date, minutesToHHMM(t));
+        if (!d || d.getTime() < Date.now() + 15 * 60000) continue;
+        const c = await q1<{ n: number }>(
+          "SELECT count(*)::int AS n FROM appointments WHERE scheduled_at = $1 AND status IN ('scheduled','confirmed')",
+          [d],
+        );
+        if ((c?.n ?? 0) < shop.appointmentsPerSlot) out.push(minutesToHHMM(t));
+      }
+      return out;
+    };
+
+    if (!hours) return { ok: false, error: `نمایشگاه ${jalaliDate(when, false)} تعطیل است؛ روز دیگری پیشنهاد بده` };
+    if (minutes < hours.open || minutes + slot > hours.close) {
+      return {
+        ok: false,
+        error: `این ساعت خارج از ساعت کاری است. ساعت کاری آن روز ${toFaDigits(shop.hours[parts.weekday])} است`,
+        free_times: await freeSlots(),
+      };
+    }
+    const taken = await q1<{ n: number }>(
+      "SELECT count(*)::int AS n FROM appointments WHERE scheduled_at = $1 AND status IN ('scheduled','confirmed')",
+      [when],
+    );
+    if ((taken?.n ?? 0) >= shop.appointmentsPerSlot) {
+      return { ok: false, error: "این ساعت پر است", free_times: await freeSlots() };
+    }
+
+    const cust = await ensureCustomer(ctx, str(args.name), str(args.phone));
+    if (cust.error) return { ok: false, error: cust.error };
+    if (!cust.phone) return { ok: false, error: "برای ثبت وقت، اول شماره‌ی موبایل مشتری را بگیر" };
+
+    let carId: number | null = null;
+    const carCode = str(args.car_code);
+    if (carCode) {
+      const car = await q1<{ id: number }>("SELECT id FROM cars WHERE lower(code) = lower($1)", [carCode]);
+      carId = car?.id ?? null;
+    }
+    const kind = ["visit", "test_drive", "inspection"].includes(String(args.kind)) ? String(args.kind) : "visit";
+    const row = await q1<{ id: number }>(
+      `INSERT INTO appointments (customer_id, call_id, car_id, kind, scheduled_at, notes)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [cust.id, ctx.callId, carId, kind, when, str(args.notes) ?? null],
+    );
+    const whenText = `${jalaliDate(when, false)} ساعت ${timeToWords(time)}`;
+    await updateCallState(ctx.callId, { appointment: { id: row?.id, when: when.toISOString(), kind, when_text: whenText } });
+    return {
+      ok: true,
+      appointment_id: row?.id,
+      when_text: whenText,
+      address: shop.address,
+      hint: "وقت را با when_text تأیید کن و آدرس را بگو. بگو پیامک تأیید هم ارسال می‌شود.",
+    };
+  },
+};
+
+const requestCallback: Tool = {
+  name: "request_callback",
+  description:
+    "ثبت درخواست تماس فروشنده یا مدیر: وقتی مشتری خواست با انسان صحبت کند، شکایت داشت، یا سؤالی داشت که جوابش را نداری.",
+  parameters: {
+    type: "object",
+    properties: {
+      reason: { type: "string", description: "دلیل یا موضوع، کوتاه" },
+      priority: { type: "string", enum: ["normal", "urgent"] },
+      preferred_time: { type: "string", description: "زمان مناسب برای تماس، به زبان مشتری" },
+      name: { type: "string" },
+      phone: { type: "string" },
+    },
+    required: ["reason"],
+    additionalProperties: false,
+  },
+  async run(args, ctx) {
+    const cust = await ensureCustomer(ctx, str(args.name), str(args.phone));
+    if (cust.error) return { ok: false, error: cust.error };
+    if (!cust.phone) return { ok: false, error: "برای تماس فروشنده، اول شماره‌ی موبایل مشتری را بگیر" };
+    const priority = args.priority === "urgent" ? "urgent" : "normal";
+    await q(
+      `INSERT INTO callback_requests (customer_id, call_id, reason, priority, preferred_time) VALUES ($1, $2, $3, $4, $5)`,
+      [cust.id, ctx.callId, str(args.reason) ?? "", priority, str(args.preferred_time) ?? null],
+    );
+    await updateCallState(ctx.callId, { callback_requested: true });
+    return { ok: true, hint: "بگو درخواست ثبت شد و همکاران فروش به‌زودی تماس می‌گیرند." };
+  },
+};
+
+const registerSellRequest: Tool = {
+  name: "register_sell_request",
+  description: "ثبت درخواست فروش یا معاوضه‌ی خودروی خود مشتری با مشخصات آن.",
+  parameters: {
+    type: "object",
+    properties: {
+      brand: { type: "string" },
+      model: { type: "string" },
+      year: { type: "number" },
+      mileage_km: { type: "number" },
+      color: { type: "string" },
+      condition_notes: { type: "string", description: "وضعیت بدنه و فنی به زبان مشتری" },
+      asking_price: { type: "number", description: "قیمت مدنظر مشتری به تومان" },
+      trade_in: { type: "boolean", description: "true اگر می‌خواهد با خودروی نمایشگاه معاوضه کند" },
+      name: { type: "string" },
+      phone: { type: "string" },
+    },
+    required: ["brand", "model"],
+    additionalProperties: false,
+  },
+  async run(args, ctx) {
+    const cust = await ensureCustomer(ctx, str(args.name), str(args.phone));
+    if (cust.error) return { ok: false, error: cust.error };
+    const row = await q1<{ id: number }>(
+      `INSERT INTO sell_requests (customer_id, call_id, brand, model, year, mileage_km, color, condition_notes, asking_price, trade_in)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+      [
+        cust.id,
+        ctx.callId,
+        str(args.brand),
+        str(args.model),
+        num(args.year) ?? null,
+        num(args.mileage_km) ?? null,
+        str(args.color) ?? null,
+        str(args.condition_notes) ?? null,
+        num(args.asking_price) ?? null,
+        bool(args.trade_in) ?? false,
+      ],
+    );
+    await updateCallState(ctx.callId, { sell_request_id: row?.id });
+    return {
+      ok: true,
+      hint: cust.phone
+        ? "بگو مشخصات ثبت شد و پیشنهاد بده برای کارشناسی حضوری وقت بگذارید (book_appointment با kind=inspection)."
+        : "مشخصات ثبت شد ولی شماره‌ی موبایل مشتری را هنوز نداری؛ بگیر و با save_customer_info ثبت کن.",
+    };
+  },
+};
+
+const endCallTool: Tool = {
+  name: "end_call",
+  description: "وقتی مشتری خداحافظی کرد و مکالمه تمام شد صدا بزن (بعد از گفتن خداحافظی).",
+  parameters: { type: "object", properties: {}, additionalProperties: false },
+  async run() {
+    return { ok: true };
+  },
+};
+
+export const TOOLS: Tool[] = [
+  searchCars,
+  getCarDetails,
+  saveCustomerInfo,
+  bookAppointment,
+  requestCallback,
+  registerSellRequest,
+];
+
+/** در حالت native ابزار پایان تماس هم لازم است (در حالت JSON با end_call در پاسخ) */
+export function toolsFor(mode: "native" | "json"): Tool[] {
+  return mode === "native" ? [...TOOLS, endCallTool] : TOOLS;
+}
+
+export async function runTool(name: string, args: Args, ctx: ToolContext): Promise<ToolResult> {
+  const tool = [...TOOLS, endCallTool].find((t) => t.name === name);
+  if (!tool) return { error: `ابزار ${name} وجود ندارد` };
+  try {
+    return await tool.run(args ?? {}, ctx);
+  } catch (e) {
+    console.error(`tool ${name} failed`, e);
+    return { error: "خطای داخلی در اجرای ابزار؛ از مشتری عذرخواهی کن و پیشنهاد بده درخواست تماس ثبت شود" };
+  }
+}

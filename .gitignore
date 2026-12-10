@@ -1,0 +1,8 @@
+# رمزها و تنظیمات محلی
+.env
+.env.*
+!.env.example
+
+node_modules/
+.DS_Store
+*.log

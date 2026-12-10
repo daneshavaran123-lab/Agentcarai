@@ -138,6 +138,16 @@ export function cleanForSpeech(text: string): string {
     .trim();
 }
 
+/** پاسخ گفت‌وگوی متنی: نشانه‌های مارک‌داون و کد حذف می‌شود ولی خط‌ها می‌ماند */
+export function cleanForChat(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[*_#`>|]/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 /** خلاصه‌ی ساعت برای گفتن: 10:30 → «ده و نیم صبح» */
 export function timeToWords(hhmm: string): string {
   const [h, m] = hhmm.split(":").map(Number);

@@ -1,9 +1,9 @@
 // موتور مکالمه: شروع تماس، هر نوبت گفتگو، پایان تماس و خلاصه‌سازی
 
 import { q, q1 } from "../db";
-import { cleanForSpeech, normalizePhone, toFaDigits } from "../persian";
+import { cleanForChat, cleanForSpeech, normalizePhone, toFaDigits } from "../persian";
 import { jalaliDate, tehranParts } from "../calendar";
-import { APPT_KIND, INTEREST, OUTCOME } from "../labels";
+import { APPT_KIND, INTEREST, OUTCOME, type Channel } from "../labels";
 import { getAgentSettings, getAvatar, getShop, renderGreeting } from "../settings";
 import { getLlm, type ChatMessage } from "../providers/llm";
 import { notifyN8n } from "../n8n";
@@ -18,7 +18,8 @@ const FALLBACK_REPLY = "ببخشید، یک لحظه مشکلی پیش اومد.
 
 type CallRow = {
   id: string;
-  channel: "web" | "phone";
+  channel: Channel;
+  source: string | null;
   caller_number: string | null;
   customer_id: number | null;
   status: "active" | "ended";
@@ -38,7 +39,14 @@ export type Timings = { stt_ms?: number; llm_ms?: number; tts_ms?: number };
 
 // ---------- شروع تماس ----------
 
-export async function startCall(opts: { channel: "web" | "phone"; callerNumber?: string | null }) {
+export async function startCall(opts: {
+  channel: Channel;
+  callerNumber?: string | null;
+  /** website / instagram / app / ... (پاک‌شده با cleanSource) */
+  source?: string | null;
+  /** شناسه‌ی مشتری در سرویس بیرونی برای ادامه‌ی گفت‌وگو (API پیام) */
+  externalUser?: string | null;
+}) {
   await closeStaleCalls();
   const callerNumber = normalizePhone(opts.callerNumber ?? null) ?? (opts.callerNumber?.trim() || null);
   const customer = callerNumber
@@ -47,8 +55,8 @@ export async function startCall(opts: { channel: "web" | "phone"; callerNumber?:
   if (customer) await q("UPDATE customers SET last_contact_at = now() WHERE id = $1", [customer.id]);
 
   const call = await q1<{ id: string }>(
-    "INSERT INTO calls (channel, caller_number, customer_id) VALUES ($1, $2, $3) RETURNING id",
-    [opts.channel, callerNumber, customer?.id ?? null],
+    "INSERT INTO calls (channel, caller_number, customer_id, source, external_user) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+    [opts.channel, callerNumber, customer?.id ?? null, opts.source ?? null, opts.externalUser ?? null],
   );
   if (!call) throw new Error("ایجاد تماس ناموفق بود");
 
@@ -161,6 +169,7 @@ export async function runTurn(
   const extra = await loadCallContext(call);
   const system = await buildSystemPrompt(mode, {
     channel: call.channel,
+    source: call.source,
     callerNumber: call.caller_number,
     state: call.state ?? {},
     ...extra,
@@ -219,7 +228,7 @@ export async function runTurn(
     console.error("LLM error", e);
   }
 
-  reply = cleanForSpeech(reply) || FALLBACK_REPLY;
+  reply = (call.channel === "chat" ? cleanForChat(reply) : cleanForSpeech(reply)) || FALLBACK_REPLY;
   const llmMs = Date.now() - t0;
   timings.llm_ms = llmMs;
   await q("INSERT INTO call_messages (call_id, role, content, llm_ms) VALUES ($1, 'assistant', $2, $3)", [
@@ -301,14 +310,24 @@ async function summarize(callId: string): Promise<{ summary: string | null; inte
 }
 
 export async function endCall(callId: string): Promise<boolean> {
+  if (!(await markCallEnded(callId))) return false;
+  await finalizeCall(callId);
+  return true;
+}
+
+/** فقط وضعیت را «پایان‌یافته» می‌کند (سریع)؛ false یعنی قبلاً بسته شده بود */
+export async function markCallEnded(callId: string): Promise<boolean> {
   const ended = await q1<{ id: string }>(
     `UPDATE calls SET status = 'ended', ended_at = now(),
             duration_sec = GREATEST(0, EXTRACT(EPOCH FROM (now() - started_at))::int)
       WHERE id = $1 AND status = 'active' RETURNING id`,
     [callId],
   );
-  if (!ended) return false;
+  return Boolean(ended);
+}
 
+/** نتیجه، خلاصه و اعلان n8n برای تماسی که تازه بسته شده (ممکن است چند ثانیه طول بکشد) */
+export async function finalizeCall(callId: string): Promise<void> {
   const userTurns =
     (await q1<{ n: number }>("SELECT count(*)::int AS n FROM call_messages WHERE call_id = $1 AND role = 'user'", [callId]))
       ?.n ?? 0;
@@ -328,13 +347,12 @@ export async function endCall(callId: string): Promise<boolean> {
   ]);
 
   if (userTurns > 0) await notifyCallEnded(callId);
-  return true;
 }
 
 /** اطلاعات کامل تماس را برای n8n می‌فرستد (پیامک تأیید وقت، اعلان به فروشنده و ...) */
 async function notifyCallEnded(callId: string) {
   const call = await q1(
-    `SELECT c.id, c.channel, c.caller_number, c.started_at, c.duration_sec, c.outcome, c.interest_level, c.summary,
+    `SELECT c.id, c.channel, c.source, c.caller_number, c.started_at, c.duration_sec, c.outcome, c.interest_level, c.summary,
             cu.name AS customer_name, cu.phone AS customer_phone
        FROM calls c LEFT JOIN customers cu ON cu.id = c.customer_id WHERE c.id = $1`,
     [callId],
@@ -376,10 +394,23 @@ async function notifyCallEnded(callId: string) {
   });
 }
 
-/** تماس‌هایی که بیش از ۱۰ دقیقه بی‌فعالیت مانده‌اند را می‌بندد (مثلاً وقتی کاربر صفحه را بسته) */
+/** دقیقه‌های بی‌فعالیتی که بعدش گفت‌وگوی متنی بسته می‌شود (پیام بعدی گفت‌وگوی تازه می‌سازد) */
+export function chatIdleMinutes(): number {
+  const n = Number(process.env.CHAT_IDLE_MINUTES);
+  return Number.isFinite(n) && n >= 5 && n <= 24 * 60 ? Math.round(n) : 30;
+}
+
+/**
+ * تماس‌هایی که بی‌فعالیت مانده‌اند را می‌بندد (مثلاً وقتی کاربر صفحه را بسته):
+ * تماس صوتی بعد از ۱۰ دقیقه، گفت‌وگوی متنی بعد از CHAT_IDLE_MINUTES (پیش‌فرض ۳۰ دقیقه)
+ */
 export async function closeStaleCalls() {
   const stale = await q<{ id: string }>(
-    "SELECT id FROM calls WHERE status = 'active' AND last_activity_at < now() - interval '10 minutes' LIMIT 20",
+    `SELECT id FROM calls
+      WHERE status = 'active'
+        AND last_activity_at < now() - CASE WHEN channel = 'chat' THEN make_interval(mins => $1) ELSE interval '10 minutes' END
+      LIMIT 20`,
+    [chatIdleMinutes()],
   );
   for (const s of stale) {
     await endCall(s.id).catch((e) => console.error("closeStaleCalls", e));

@@ -5,7 +5,7 @@ import { Badge, PageHeader, Section } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth";
 import { jalaliDateTimeShort } from "@/lib/calendar";
 import { q, q1 } from "@/lib/db";
-import { APPT_KIND, APPT_STATUS, CHANNEL, INTEREST, OUTCOME } from "@/lib/labels";
+import { APPT_KIND, APPT_STATUS, INTEREST, OUTCOME, channelLabel } from "@/lib/labels";
 import { formatPhone, formatToman, toFaDigits } from "@/lib/persian";
 
 const TOOL_LABEL: Record<string, string> = {
@@ -25,6 +25,9 @@ export default async function CallDetail({ params }: PageProps<"/admin/calls/[id
   const call = await q1<{
     id: string;
     channel: string;
+    source: string | null;
+    external_user: string | null;
+    state: Record<string, unknown> | null;
     caller_number: string | null;
     customer_id: number | null;
     name: string | null;
@@ -69,7 +72,7 @@ export default async function CallDetail({ params }: PageProps<"/admin/calls/[id
     <div className="space-y-6">
       <PageHeader
         title={`تماس ${call.name ?? formatPhone(call.phone ?? call.caller_number)}`}
-        description={`${jalaliDateTimeShort(call.started_at)} — ${CHANNEL[call.channel]}`}
+        description={`${jalaliDateTimeShort(call.started_at)} — ${channelLabel(call.channel, call.source)}`}
         actions={<Link href="/admin/calls" className="btn-ghost">بازگشت</Link>}
       />
 
@@ -79,6 +82,9 @@ export default async function CallDetail({ params }: PageProps<"/admin/calls/[id
             <dl className="space-y-2 text-sm">
               <Row k="تماس‌گیرنده">{call.customer_id ? <Link className="text-brand-600" href={`/admin/customers/${call.customer_id}`}>{call.name ?? "بدون نام"}</Link> : "ناشناس"}</Row>
               <Row k="شماره"><span className="ltr">{formatPhone(call.phone ?? call.caller_number)}</span></Row>
+              <Row k="کانال">{channelLabel(call.channel, call.source)}</Row>
+              {typeof call.state?.profile_name === "string" && <Row k="نام در پروفایل">{call.state.profile_name}</Row>}
+              {call.external_user && <Row k="شناسه‌ی کاربر"><span className="ltr break-all">{call.external_user}</span></Row>}
               <Row k="وضعیت">{call.status === "active" ? <Badge value="در حال مکالمه" tone="green" /> : <Badge value={call.outcome} labels={OUTCOME} />}</Row>
               <Row k="سطح علاقه"><Badge value={call.interest_level} labels={INTEREST} /></Row>
               <Row k="مدت">{call.duration_sec != null ? `${toFaDigits(Math.round(call.duration_sec / 6) / 10)} دقیقه` : "—"}</Row>

@@ -23,7 +23,7 @@ const SIM_MS_PER_CHAR = 55;
 const SIM_MAX_MS = 12000;
 
 const PHASE_TEXT: Record<Phase, string> = {
-  idle: "برای شروع تماس دکمه را بزنید",
+  idle: "تماس صوتی یا گفت‌وگوی متنی را انتخاب کنید",
   connecting: "در حال اتصال…",
   listening: "بفرمایید، گوش می‌دهم…",
   recording: "در حال شنیدن…",
@@ -32,6 +32,44 @@ const PHASE_TEXT: Record<Phase, string> = {
   ended: "تماس تمام شد",
 };
 
+// در گفت‌وگوی متنی بعضی وضعیت‌ها متن دیگری دارند
+const CHAT_PHASE_TEXT: Partial<Record<Phase, string>> = {
+  listening: "پیامتان را بنویسید",
+  thinking: "در حال نوشتن پاسخ…",
+  ended: "گفت‌وگو تمام شد",
+};
+
+type Mode = "voice" | "chat";
+
+type InApp = "instagram" | "social" | "webview" | null;
+
+/**
+ * مرورگر داخل برنامه‌ها: اینستاگرام، فیسبوک و تلگرام معمولاً اجازه‌ی میکروفون نمی‌دهند؛
+ * WebView اپلیکیشن خود نمایشگاه اگر طبق راهنما ساخته شده باشد، میکروفون را می‌دهد.
+ */
+function inAppBrowser(): InApp {
+  const ua = navigator.userAgent;
+  if (/Instagram/i.test(ua)) return "instagram";
+  if (/FBAN|FBAV|FB_IAB|Telegram/i.test(ua)) return "social";
+  if (/; wv\)/.test(ua)) return "webview";
+  return null;
+}
+
+/** آیا این مرورگر می‌تواند میکروفون بگیرد و صدا ضبط کند */
+function voiceSupported(): boolean {
+  const w = window as unknown as { AudioContext?: unknown; webkitAudioContext?: unknown };
+  return Boolean(
+    window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === "function" && (w.AudioContext || w.webkitAudioContext),
+  );
+}
+
+function newAudioContext(): AudioContext {
+  const w = window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
+  const Ctor = w.AudioContext ?? w.webkitAudioContext;
+  if (!Ctor) throw new Error("این مرورگر پخش صدا را پشتیبانی نمی‌کند");
+  return new Ctor();
+}
+
 function toAvatarState(phase: Phase, simTalking: boolean): AvatarState {
   if (phase === "speaking" || simTalking) return "speaking";
   if (phase === "thinking" || phase === "connecting") return "thinking";
@@ -39,7 +77,17 @@ function toAvatarState(phase: Phase, simTalking: boolean): AvatarState {
   return "idle";
 }
 
-export function CallClient({ variant = "page" }: { variant?: "page" | "embed" }) {
+export function CallClient({
+  variant = "page",
+  source = null,
+  preferChat = false,
+}: {
+  variant?: "page" | "embed";
+  /** محل آمدن مشتری (website / instagram / app / ...) که در پنل نشان داده می‌شود */
+  source?: string | null;
+  /** گفت‌وگوی متنی گزینه‌ی اصلی باشد (?mode=chat) */
+  preferChat?: boolean;
+}) {
   const embed = variant === "embed";
   const [config, setConfig] = useState<Config | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -49,6 +97,8 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
   const [micOk, setMicOk] = useState(true);
   const [bargeIn, setBargeIn] = useState(false);
   const [simTalking, setSimTalking] = useState(false);
+  const [mode, setMode] = useState<Mode>("voice");
+  const [env, setEnv] = useState<{ inApp: InApp; voice: boolean }>({ inApp: null, voice: true });
 
   const phaseRef = useRef<Phase>("idle");
   const callIdRef = useRef<string | null>(null);
@@ -62,6 +112,8 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
   const bargeRef = useRef(false);
   const vad = useRef({ noise: 0.005, voiced: 0, silenceMs: 0, speechMs: 0, totalMs: 0, chunks: [] as Float32Array[], preroll: [] as Float32Array[], frame: 0 });
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const modeRef = useRef<Mode>("voice");
 
   const go = useCallback((p: Phase) => {
     phaseRef.current = p;
@@ -78,6 +130,12 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
   useEffect(() => {
     bargeRef.current = bargeIn;
   }, [bargeIn]);
+
+  // فقط در مرورگر معلوم می‌شود (بعد از نخستین نمایش)
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setEnv({ inApp: inAppBrowser(), voice: voiceSupported() });
+  }, []);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
@@ -233,13 +291,13 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
         let res: Response;
         if (body instanceof FormData) {
           body.set("callId", callId);
-          body.set("withAudio", String(Boolean(config?.tts)));
+          body.set("withAudio", String(Boolean(config?.tts) && modeRef.current === "voice"));
           res = await fetch("/api/call/turn", { method: "POST", body });
         } else {
           res = await fetch("/api/call/turn", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ callId, text: body.text, withAudio: Boolean(config?.tts) }),
+            body: JSON.stringify({ callId, text: body.text, withAudio: Boolean(config?.tts) && modeRef.current === "voice" }),
           });
         }
         const data = (await res.json()) as { userText?: string; reply?: string; endCall?: boolean; audio?: AudioPayload; error?: string };
@@ -329,15 +387,25 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
     [go, sendTurn, stopPlayback],
   );
 
-  async function startCall() {
+  async function startCall(m: Mode) {
     if (!config) return;
     setMessages([]);
+    modeRef.current = m;
+    setMode(m);
     go("connecting");
-    const ctx = new AudioContext();
-    ctxRef.current = ctx;
-    await ctx.resume();
 
-    if (config.stt) {
+    if (m === "voice") {
+      try {
+        const ctx = newAudioContext();
+        ctxRef.current = ctx;
+        await ctx.resume();
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    if (m === "voice" && config.stt && ctxRef.current) {
+      const ctx = ctxRef.current;
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
@@ -352,7 +420,13 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
       } catch (e) {
         console.error(e);
         setMicOk(false);
-        add({ role: "note", text: "دسترسی به میکروفون ممکن نشد؛ می‌توانید پیام را تایپ کنید." });
+        add({
+          role: "note",
+          text:
+            env.inApp === "instagram" || env.inApp === "social"
+            ? "این برنامه اجازه‌ی میکروفون نداد؛ پیامتان را بنویسید، یا برای صحبت صوتی صفحه را در مرورگر (کروم یا سافاری) باز کنید."
+            : "دسترسی به میکروفون ممکن نشد؛ می‌توانید پیام را تایپ کنید.",
+        });
       }
     }
 
@@ -360,7 +434,7 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
       const res = await fetch("/api/call/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ withAudio: config.tts }),
+        body: JSON.stringify({ withAudio: config.tts && m === "voice", mode: m, source }),
       });
       const data = (await res.json()) as { callId?: string; greeting?: string; audio?: AudioPayload; error?: string };
       if (!res.ok || !data.callId) throw new Error(data.error ?? "خطا");
@@ -369,6 +443,7 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
       resetVad();
       go("thinking");
       await play(data.audio ?? null, false, data.greeting ?? "");
+      if (m === "chat") inputRef.current?.focus();
     } catch (e) {
       add({ role: "note", text: e instanceof Error ? e.message : "شروع تماس ناموفق بود" });
       releaseAudio();
@@ -387,6 +462,12 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
   }
 
   const inCall = !["idle", "ended"].includes(phase);
+  const chat = mode === "chat";
+  const voiceAvailable = Boolean(config?.stt) && env.voice;
+  const socialApp = env.inApp === "instagram" || env.inApp === "social";
+  // داخل اینستاگرام و مانند آن، گفت‌وگوی متنی گزینه‌ی اول است چون میکروفون اغلب کار نمی‌کند
+  const chatFirst = preferChat || socialApp || !voiceAvailable;
+  const phaseText = (chat && CHAT_PHASE_TEXT[phase]) || PHASE_TEXT[phase];
   const avatar = config?.avatar;
   const showAvatar = Boolean(avatar?.enabled);
   const assistantName = avatar?.name || "دستیار هوشمند";
@@ -407,19 +488,16 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
           حالت نمایشی فعال است: پاسخ‌ها از یک الگوی ساده می‌آیند، نه هوش مصنوعی واقعی.{!embed && " برای استفاده‌ی واقعی، سرویس مدل زبانی را در تنظیمات سرور وصل کنید."}
         </div>
       )}
-      {config && !config.stt && !inCall && (
-        <div className="mb-3 rounded-xl bg-gray-100 p-3 text-xs text-gray-600">سرویس گفتار به متن وصل نیست؛ فعلاً فقط با تایپ می‌توانید صحبت کنید.</div>
-      )}
-      {inCall && (config?.demo || !config?.stt) && (
+      {inCall && (config?.demo || chat || !config?.stt) && (
         <p className="mb-2 text-center text-[11px] text-gray-400">
-          {[config?.demo && "حالت نمایشی", !config?.stt && "فقط متنی"].filter(Boolean).join(" · ")}
+          {[config?.demo && "حالت نمایشی", chat ? "گفت‌وگوی متنی" : !config?.stt && "فقط متنی"].filter(Boolean).join(" · ")}
         </p>
       )}
 
       <div className={`card flex shrink-0 flex-col items-center ${embed ? "gap-2 !py-3" : "gap-3 !py-5"}`}>
         {showAvatar && avatar ? (
           <>
-            <Avatar view={avatar} state={toAvatarState(phase, simTalking)} getLevel={mouthLevel} userLevel={level} size={embed ? 112 : 168} />
+            <Avatar view={avatar} state={toAvatarState(phase, simTalking)} getLevel={mouthLevel} userLevel={level} size={chat && inCall ? 88 : embed ? 112 : 168} />
             <div className="text-center leading-6">
               <div className="font-bold">{assistantName}</div>
               {embed && <div className="text-xs text-gray-500">{config?.shopName}</div>}
@@ -436,22 +514,41 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
             </span>
           </div>
         )}
-        <p className="text-sm text-gray-600" aria-live="polite">{PHASE_TEXT[phase]}</p>
+        <p className="text-sm text-gray-600" aria-live="polite">{config ? phaseText : "…"}</p>
         {inCall ? (
-          <button onClick={finishCall} className="btn rounded-full bg-red-600 px-8 py-2.5 text-white hover:bg-red-700" aria-label="پایان تماس">
-            پایان تماس
+          <button onClick={finishCall} className="btn rounded-full bg-red-600 px-8 py-2.5 text-white hover:bg-red-700">
+            {chat ? "پایان گفت‌وگو" : "پایان تماس"}
           </button>
         ) : (
-          <button
-            onClick={startCall}
-            disabled={!config}
-            className="btn rounded-full bg-emerald-600 px-8 py-2.5 text-base text-white shadow hover:bg-emerald-700"
-            aria-label="شروع تماس"
-          >
-            {phase === "ended" ? "تماس دوباره" : "شروع تماس"}
-          </button>
+          <div className={`flex flex-wrap items-center justify-center gap-2 ${chatFirst ? "flex-row-reverse" : ""}`}>
+            {voiceAvailable && (
+              <button
+                onClick={() => void startCall("voice")}
+                disabled={!config}
+                className={`btn rounded-full px-6 py-2.5 text-base shadow ${
+                  chatFirst ? "bg-white text-emerald-700 ring-1 ring-emerald-600 hover:bg-emerald-50" : "bg-emerald-600 text-white hover:bg-emerald-700"
+                }`}
+              >
+                📞 {phase === "ended" && mode === "voice" ? "تماس دوباره" : "تماس صوتی"}
+              </button>
+            )}
+            <button
+              onClick={() => void startCall("chat")}
+              disabled={!config}
+              className={`btn rounded-full px-6 py-2.5 text-base shadow ${
+                chatFirst ? "bg-emerald-600 text-white hover:bg-emerald-700" : "bg-white text-emerald-700 ring-1 ring-emerald-600 hover:bg-emerald-50"
+              }`}
+            >
+              💬 {phase === "ended" && chat ? "گفت‌وگوی دوباره" : voiceAvailable ? "گفت‌وگوی متنی" : "شروع گفت‌وگو"}
+            </button>
+          </div>
         )}
-        {inCall && micOk && config?.stt && (
+        {!inCall && voiceAvailable && socialApp && (
+          <p className="max-w-xs text-center text-[11px] leading-5 text-gray-500">
+            داخل {env.inApp === "instagram" ? "اینستاگرام" : "این برنامه"} ممکن است میکروفون کار نکند؛ برای تماس صوتی از منوی ⋯ گزینه‌ی «باز کردن در مرورگر» را بزنید.
+          </p>
+        )}
+        {inCall && !chat && micOk && config?.stt && (
           <label className="flex items-center gap-2 text-xs text-gray-500">
             <input type="checkbox" checked={bargeIn} onChange={(e) => setBargeIn(e.target.checked)} />
             قطع صحبت دستیار با صدای شما (با هدفون بهتر کار می‌کند)
@@ -465,7 +562,7 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
             <p key={i} className="text-center text-xs text-gray-500">{m.text}</p>
           ) : (
             <div key={i} className={`flex ${m.role === "user" ? "justify-start" : "justify-end"}`}>
-              <div className={`max-w-[85%] rounded-2xl px-4 py-2 text-sm leading-7 ${m.role === "user" ? "bg-white shadow-sm" : "bg-brand-600 text-white"}`}>
+              <div className={`max-w-[85%] rounded-2xl px-4 py-2 text-sm leading-7 whitespace-pre-line ${m.role === "user" ? "bg-white shadow-sm" : "bg-brand-600 text-white"}`}>
                 {m.text}
               </div>
             </div>
@@ -475,7 +572,15 @@ export function CallClient({ variant = "page" }: { variant?: "page" | "embed" })
 
       {inCall && (
         <form onSubmit={sendText} className="mt-3 flex shrink-0 gap-2">
-          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="یا اینجا بنویسید…" className="input" />
+          <input
+            ref={inputRef}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={chat ? "پیامتان را بنویسید…" : "یا اینجا بنویسید…"}
+            enterKeyHint="send"
+            aria-label="پیام"
+            className="input"
+          />
           <button className="btn-primary" disabled={!text.trim() || phase === "thinking"}>ارسال</button>
         </form>
       )}

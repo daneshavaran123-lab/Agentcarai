@@ -15,10 +15,11 @@ import { jalaliDate, minutesToHHMM, parseHours, tehranParts, tehranToDate } from
 import { getShop } from "../settings";
 import { resolveCarQuery } from "../cars/names";
 import type { ToolSpec } from "../providers/llm";
+import type { Channel } from "../labels";
 
 export type ToolContext = {
   callId: string;
-  channel: "web" | "phone";
+  channel: Channel;
   callerNumber: string | null;
 };
 

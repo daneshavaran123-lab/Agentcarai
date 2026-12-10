@@ -13,6 +13,7 @@ const ITEMS = [
   { href: "/admin/callbacks", label: "درخواست تماس" },
   { href: "/admin/inventory", label: "موجودی خودرو" },
   { href: "/admin/vocabulary", label: "نام خودروها" },
+  { href: "/admin/channels", label: "کانال‌ها (سایت، اینستا، اپ)" },
   { href: "/admin/sms", label: "پیامک‌ها" },
   { href: "/admin/settings", label: "تنظیمات" },
 ];

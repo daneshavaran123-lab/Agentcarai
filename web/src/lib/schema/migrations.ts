@@ -272,6 +272,23 @@ ALTER TABLE cars ADD COLUMN search_text text GENERATED ALWAYS AS (
 CREATE INDEX IF NOT EXISTS cars_search_trgm_idx ON cars USING gin (search_text gin_trgm_ops);
 `,
   },
+  {
+    id: "0005_channels",
+    sql: String.raw`
+-- گفت‌وگوی متنی (چت در سایت، اینستاگرام، اپلیکیشن و پیام‌رسان‌ها) کنار تماس صوتی
+ALTER TABLE calls DROP CONSTRAINT IF EXISTS calls_channel_check;
+ALTER TABLE calls ADD CONSTRAINT calls_channel_check CHECK (channel IN ('web', 'phone', 'chat'));
+
+-- مشتری از کجا آمده: website / instagram / app / telegram / bale / ...
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS source text;
+-- شناسه‌ی مشتری در سرویس بیرونی (مثلاً شناسه‌ی کاربر اینستاگرام یا چت بله) برای ادامه‌ی همان گفت‌وگو
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS external_user text;
+CREATE INDEX IF NOT EXISTS calls_source_idx ON calls (source);
+-- برای هر کاربر بیرونی فقط یک گفت‌وگوی باز
+CREATE UNIQUE INDEX IF NOT EXISTS calls_external_active_idx ON calls (source, external_user)
+  WHERE status = 'active' AND external_user IS NOT NULL;
+`,
+  },
 ];
 
 // خودروهای نمونه برای نمایش؛ فقط با SEED_SAMPLE_CARS=true و وقتی جدول خودروها خالی است

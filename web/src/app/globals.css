@@ -2,6 +2,8 @@
 
 @theme {
   --font-sans: "Vazirmatn", ui-sans-serif, system-ui, sans-serif;
+  /* حروف فارسی داخل کد (مثلاً متن دکمه در کد ابزارک) با وزیرمتن و درست‌چسبیده نمایش داده شود */
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Vazirmatn", monospace;
   --color-brand-50: #eff6ff;
   --color-brand-100: #dbeafe;
   --color-brand-500: #2563eb;

@@ -78,6 +78,8 @@ liara env set --app davoudi-ai \
 | `EMBED_ALLOWED_ORIGINS` | سایت‌هایی که می‌توانند ابزارک را نشان دهند، مثلاً `https://davoudi.ir https://www.davoudi.ir` (خالی = همه) |
 | `PUBLIC_APP_URL` | اگر کد ابزارک در پنل دامنه‌ی اشتباه نشان داد: `https://ai.davoudi.ir` |
 | `INTERNAL_API_TOKEN` | فقط برای وصل کردن خط تلفن ([telephony.md](telephony.md)) |
+| `CHANNEL_API_KEY` | فقط برای API پیام: ربات بله/تلگرام، سرویس دایرکت، n8n ([channels.md](channels.md)) |
+| `RATE_LIMIT_STARTS_PER_HOUR` | سقف شروع گفت‌وگو از هر آی‌پی در ساعت (پیش‌فرض ۳۰)؛ اگر مشتری‌های اینترنت موبایل به سقف خوردند بیشترش کنید |
 | `DB_AUTO_MIGRATE` | `false` = ساخت/به‌روزرسانی خودکار جدول‌ها خاموش |
 
 ### استقرار

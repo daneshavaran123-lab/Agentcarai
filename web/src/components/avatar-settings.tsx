@@ -205,6 +205,9 @@ export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettin
         <p className="mt-2 text-xs text-gray-500">
           پیش‌نمایش: <a className="text-brand-600" href="/embed" target="_blank" rel="noreferrer">/embed</a> · تنظیمات اختیاری: <code className="ltr">data-position=&quot;right&quot;</code>، <code className="ltr">data-label</code>، <code className="ltr">data-color</code>
         </p>
+        <p className="mt-1 text-xs text-gray-500">
+          لینک اینستاگرام، اپلیکیشن و پیام‌رسان‌ها: <a className="text-brand-600" href="/admin/channels">صفحه‌ی کانال‌ها</a>
+        </p>
       </div>
     </section>
   );

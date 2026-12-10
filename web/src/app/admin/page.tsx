@@ -4,7 +4,7 @@ import { closeStaleCalls } from "@/lib/agent/run";
 import { requireAdmin } from "@/lib/auth";
 import { jalaliDateTimeShort } from "@/lib/calendar";
 import { q, q1 } from "@/lib/db";
-import { APPT_KIND, CHANNEL, INTEREST, OUTCOME } from "@/lib/labels";
+import { APPT_KIND, INTEREST, OUTCOME, channelLabel } from "@/lib/labels";
 import { formatPhone, toFaDigits } from "@/lib/persian";
 
 type Stats = {
@@ -40,6 +40,7 @@ export default async function Dashboard() {
       id: string;
       started_at: string;
       channel: string;
+      source: string | null;
       caller_number: string | null;
       name: string | null;
       phone: string | null;
@@ -47,7 +48,7 @@ export default async function Dashboard() {
       interest_level: string | null;
       summary: string | null;
       status: string;
-    }>(`SELECT c.id, c.started_at, c.channel, c.caller_number, cu.name, cu.phone, c.outcome, c.interest_level, c.summary, c.status
+    }>(`SELECT c.id, c.started_at, c.channel, c.source, c.caller_number, cu.name, cu.phone, c.outcome, c.interest_level, c.summary, c.status
           FROM calls c LEFT JOIN customers cu ON cu.id = c.customer_id
          ORDER BY c.started_at DESC LIMIT 8`),
     q<{ id: number; scheduled_at: string; kind: string; name: string | null; phone: string | null; car: string | null }>(
@@ -106,7 +107,7 @@ export default async function Dashboard() {
                       <div>{c.name ?? "—"}</div>
                       <div className="ltr text-xs text-gray-500">{formatPhone(c.phone ?? c.caller_number)}</div>
                     </td>
-                    <td><Badge value={c.channel} labels={CHANNEL} tone="gray" /></td>
+                    <td><Badge value={channelLabel(c.channel, c.source)} tone="gray" /></td>
                     <td>{c.status === "active" ? <Badge value="در حال مکالمه" tone="green" /> : <Badge value={c.outcome} labels={OUTCOME} />}</td>
                     <td><Badge value={c.interest_level} labels={INTEREST} /></td>
                     <td className="max-w-md text-gray-600">{c.summary ?? "—"}</td>

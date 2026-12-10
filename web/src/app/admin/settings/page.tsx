@@ -1,18 +1,14 @@
-import { headers } from "next/headers";
 import { PageHeader, Section } from "@/components/ui";
 import { SettingsForm } from "@/components/settings-form";
 import { requireAdmin } from "@/lib/auth";
+import { publicOrigin } from "@/lib/origin";
 import { llmStatus } from "@/lib/providers/llm";
 import { getAgentSettings, getAvatar, getShop } from "@/lib/settings";
 import { voiceStatus } from "@/lib/voice";
 
 export default async function SettingsPage() {
   await requireAdmin();
-  const [shop, agent, avatar, h] = await Promise.all([getShop(), getAgentSettings(), getAvatar(), headers()]);
-  // نشانی عمومی برنامه برای کد ابزارک (پشت پراکسی لیارا: x-forwarded-*)
-  const proto = h.get("x-forwarded-proto")?.split(",")[0]?.trim() || "http";
-  const host = h.get("x-forwarded-host")?.split(",")[0]?.trim() || h.get("host") || "localhost:3000";
-  const origin = process.env.PUBLIC_APP_URL?.replace(/\/+$/, "") || `${proto}://${host}`;
+  const [shop, agent, avatar, origin] = await Promise.all([getShop(), getAgentSettings(), getAvatar(), publicOrigin()]);
   const llm = llmStatus();
   const voice = voiceStatus();
   const n8n = Boolean(process.env.N8N_WEBHOOK_BASE_URL);

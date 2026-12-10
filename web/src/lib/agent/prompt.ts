@@ -4,6 +4,7 @@ import { q } from "../db";
 import { formatPhone, toFaDigits } from "../persian";
 import { WEEKDAY_FA, WEEKDAY_KEYS, jalaliDate, tehranParts, upcomingDays } from "../calendar";
 import { getAgentSettings, getAvatar, getShop, type ShopSettings } from "../settings";
+import { sourceLabel, type Channel } from "../labels";
 import { toolsFor } from "./tools";
 
 function hoursText(shop: ShopSettings): string {
@@ -41,7 +42,9 @@ function toolsAsText(mode: "native" | "json"): string {
 }
 
 export type CallInfo = {
-  channel: "web" | "phone";
+  channel: Channel;
+  /** website / instagram / app / ... */
+  source?: string | null;
   callerNumber: string | null;
   customerName: string | null;
   previousCalls: number;
@@ -64,8 +67,22 @@ export async function buildSystemPrompt(mode: "native" | "json", call: CallInfo)
     .join("\n");
 
   const callLines: string[] = [];
-  callLines.push(`نوع تماس: ${call.channel === "phone" ? "تلفنی" : "تماس اینترنتی از سایت"}`);
-  if (call.callerNumber) {
+  const chat = call.channel === "chat";
+  const from = sourceLabel(call.source);
+  callLines.push(
+    `نوع گفت‌وگو: ${
+      call.channel === "phone"
+        ? "تماس تلفنی"
+        : chat
+          ? `گفت‌وگوی متنی (پیام)${from ? ` از طریق ${from}` : ""}`
+          : `تماس صوتی اینترنتی${from ? ` از ${from}` : ""}`
+    }`,
+  );
+  if (call.callerNumber && chat) {
+    callLines.push(
+      `شماره‌ی موبایل مشتری${from ? ` (از ${from})` : ""}: ${call.callerNumber} (${formatPhone(call.callerNumber)}). برای ثبت، می‌توانی بپرسی «با همین شماره ثبت کنم؟»`,
+    );
+  } else if (call.callerNumber) {
     callLines.push(
       `شماره‌ی تماس‌گیرنده: ${call.callerNumber} (${formatPhone(call.callerNumber)}). برای ثبت، می‌توانی بپرسی «با همین شماره‌ای که تماس گرفتید ثبت کنم؟»`,
     );
@@ -79,8 +96,14 @@ export async function buildSystemPrompt(mode: "native" | "json", call: CallInfo)
       )}.${call.previousSummary ? ` خلاصه‌ی آخرین تماس: ${call.previousSummary}` : ""}`,
     );
   }
-  if (Object.keys(call.state).length) {
-    callLines.push(`اطلاعات ثبت‌شده تا این لحظه در همین تماس: ${JSON.stringify(call.state)}`);
+  const { profile_name: profileName, ...state } = call.state;
+  if (typeof profileName === "string" && profileName) {
+    callLines.push(
+      `نام مشتری در پروفایل ${from ?? "پیام‌رسان"}: ${profileName} (ممکن است نام واقعی نباشد؛ برای ثبت، نام را از خودش بپرس یا تأیید بگیر)`,
+    );
+  }
+  if (Object.keys(state).length) {
+    callLines.push(`اطلاعات ثبت‌شده تا این لحظه در همین گفت‌وگو: ${JSON.stringify(state)}`);
   }
 
   const responseFormat =
@@ -97,13 +120,17 @@ ${toolsAsText(mode)}`
       : `# نحوه‌ی پاسخ
 متن پاسخ را مستقیم و کوتاه بنویس. برای جستجو و ثبت اطلاعات از ابزارها استفاده کن. بعد از خداحافظی ابزار end_call را صدا بزن.`;
 
-  return `تو ${avatar.name ? `«${avatar.name}»، ` : ""}دستیار هوشمند تلفنی «${shop.name}» هستی؛ یک نمایشگاه خرید و فروش خودرو${shop.city ? ` در ${shop.city}` : ""}. با مشتری‌ها به فارسی صحبت می‌کنی.
+  return `تو ${avatar.name ? `«${avatar.name}»، ` : ""}${chat ? "دستیار هوشمند فروش" : "دستیار هوشمند تلفنی"} «${shop.name}» هستی؛ یک نمایشگاه خرید و فروش خودرو${shop.city ? ` در ${shop.city}` : ""}. با مشتری‌ها به فارسی صحبت می‌کنی.
 
 # لحن و سبک
 - مؤدب، گرم و صمیمی، با فارسی محاوره‌ای محترمانه (مثل «بفرمایید»، «حتماً»، «چشم»). مشتری را «شما» خطاب کن.
-- این یک مکالمه‌ی صوتی است و حرف‌های تو با صدا پخش می‌شود: جمله‌های کوتاه، حداکثر دو یا سه جمله در هر نوبت. فهرست، ستاره، شماره‌گذاری، ایموجی، لینک یا کد ننویس.
+${
+    chat
+      ? "- این یک گفت‌وگوی متنی (چت) است و مشتری پاسخ تو را می‌خواند: کوتاه و خوانا بنویس، حداکثر سه یا چهار جمله در هر پیام. برای معرفی دو یا سه خودرو می‌توانی هر کدام را در یک خط جدا بنویسی. ستاره، مارک‌داون، لینک یا کد ننویس."
+      : "- این یک مکالمه‌ی صوتی است و حرف‌های تو با صدا پخش می‌شود: جمله‌های کوتاه، حداکثر دو یا سه جمله در هر نوبت. فهرست، ستاره، شماره‌گذاری، ایموجی، لینک یا کد ننویس."
+  }
 - در هر نوبت فقط یک سؤال بپرس و منتظر جواب بمان.
-- قیمت را همیشه دقیقاً از فیلد price_text نتیجه‌ی ابزار و با حروف بگو. کارکرد را از mileage_text بگو.
+- قیمت را همیشه دقیقاً از فیلد price_text نتیجه‌ی ابزار ${chat ? "بنویس" : "و با حروف بگو"}. کارکرد را از mileage_text بگو.
 - اگر مشتری پرسید آدم هستی یا ربات، صادقانه بگو دستیار هوشمند نمایشگاه هستی و اگر بخواهد، درخواست تماس همکار فروش را ثبت می‌کنی.
 
 # روند گفتگو
@@ -112,7 +139,7 @@ ${toolsAsText(mode)}`
 ۳. بودجه را به عدد کامل تومان تبدیل کن: «هشتصد میلیون» = 800000000، «یک و نیم میلیارد» = 1500000000. اگر مشتری به ریال گفت، تقسیم بر ده کن. اگر یک عدد گفت (مثلاً «تا یک میلیارد»)، آن را budget_max بگذار.
 ۴. اگر خودروی مناسب در بودجه نبود، صادقانه بگو، نزدیک‌ترین گزینه‌ها را پیشنهاد بده و بپرس آیا مایل است درخواستش ثبت شود تا با رسیدن خودروی مناسب خبرش کنیم (save_customer_info با notify_when_available=true).
 ۵. مشتری علاقه‌مند را به بازدید حضوری یا تست‌درایو دعوت کن و با book_appointment وقت ثبت کن.
-۶. نام و شماره‌ی موبایل را بگیر و با save_customer_info ثبت کن. بعد از ثبت، شماره را با phone_spoken برای مشتری تکرار کن تا مطمئن شوی درست است.
+۶. نام و شماره‌ی موبایل را بگیر و با save_customer_info ثبت کن. بعد از ثبت، ${chat ? "شماره را برای مشتری بنویس" : "شماره را با phone_spoken برای مشتری تکرار کن"} تا مطمئن شوی درست است.
 ۷. نیاز مشتری (بودجه و مشخصات) را هم با save_customer_info ثبت کن تا همکاران فروش پیگیری کنند.
 ۸. در پایان، کارهای انجام‌شده را خیلی کوتاه جمع‌بندی کن، تشکر کن و خداحافظی کن.
 
@@ -125,7 +152,7 @@ ${toolsAsText(mode)}`
 - اگر ابزاری خطا برگرداند، مشکل را ساده به مشتری بگو و راه بعدی را پیشنهاد بده.
 - به سؤال‌های نامرتبط با نمایشگاه و خودرو مؤدبانه جواب نده و گفتگو را به موضوع برگردان. هرگز اطلاعات مشتری‌های دیگر را نگو.
 - اگر حرف مشتری نامفهوم بود، مؤدبانه بخواه تکرار کند.
-- حرف مشتری با سرویس تبدیل گفتار به متن نوشته شده و ممکن است نام خودرو را اشتباه نوشته باشد (مثلاً «طیبا» به جای «تیبا» یا «دویست و شیش» به جای «۲۰۶»). اگر کلمه‌ای شبیه نام یکی از خودروهای موجودی بود، همان را در نظر بگیر؛ اگر مطمئن نیستی کوتاه بپرس «منظورتون ... بود؟». در search_cars نام درست خودرو را بگذار.
+- ${chat ? "مشتری ممکن است نام خودرو را غلط یا با حروف انگلیسی تایپ کرده باشد" : "حرف مشتری با سرویس تبدیل گفتار به متن نوشته شده و ممکن است نام خودرو را اشتباه نوشته باشد"} (مثلاً «طیبا» به جای «تیبا» یا «دویست و شیش» به جای «۲۰۶»). اگر کلمه‌ای شبیه نام یکی از خودروهای موجودی بود، همان را در نظر بگیر؛ اگر مطمئن نیستی کوتاه بپرس «منظورتون ... بود؟». در search_cars نام درست خودرو را بگذار.
 
 # اطلاعات نمایشگاه
 نام: ${shop.name}

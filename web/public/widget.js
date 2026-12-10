@@ -7,6 +7,8 @@
  *   data-position="left|right"   محل دکمه (پیش‌فرض: left)
  *   data-label="..."             متن دکمه (پیش‌فرض: «گفت‌وگو با مشاور»)
  *   data-color="#1d4ed8"         رنگ دکمه
+ *   data-source="website"        نام این محل در گزارش پنل (مثلاً website یا blog؛ پیش‌فرض: website)
+ *   data-mode="chat"             گفت‌وگوی متنی گزینه‌ی اصلی باشد
  * برای دسترسی به میکروفون، سایت شما و برنامه هر دو باید روی HTTPS باشند.
  */
 (function () {
@@ -19,6 +21,8 @@
   var side = script.getAttribute("data-position") === "right" ? "right" : "left";
   var label = script.getAttribute("data-label") || "گفت‌وگو با مشاور";
   var color = /^#[0-9a-f]{3,8}$/i.test(script.getAttribute("data-color") || "") ? script.getAttribute("data-color") : "#1d4ed8";
+  var source = /^[a-z0-9_-]{1,24}$/.test(script.getAttribute("data-source") || "") ? script.getAttribute("data-source") : "website";
+  var mode = script.getAttribute("data-mode") === "chat" ? "chat" : "";
   var Z = 2147483000;
 
   function css(el, styles) {
@@ -75,7 +79,7 @@
     });
     close.addEventListener("click", toggle);
     frame = document.createElement("iframe");
-    frame.src = base + "/embed";
+    frame.src = base + "/embed?source=" + encodeURIComponent(source) + (mode ? "&mode=chat" : "");
     frame.title = label;
     frame.allow = "microphone; autoplay";
     css(frame, { width: "100%", height: "100%", border: "0", display: "block" });

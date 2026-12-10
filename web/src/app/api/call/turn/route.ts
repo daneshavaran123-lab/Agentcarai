@@ -1,6 +1,6 @@
 import { recordTtsTiming, runTurn } from "@/lib/agent/run";
 import { isInternalRequest } from "@/lib/auth";
-import { clientIp, rateLimit } from "@/lib/ratelimit";
+import { clientIp, rateLimitHourly } from "@/lib/ratelimit";
 import { listen, speak } from "@/lib/voice";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +14,7 @@ const NOT_HEARD = "ببخشید، صداتون رو واضح نشنیدم. می�
  */
 export async function POST(req: Request) {
   const internal = isInternalRequest(req);
-  if (!internal && !rateLimit(`turn:${clientIp(req)}`, 120, 60 * 60 * 1000)) {
+  if (!internal && !rateLimitHourly(`turn:${clientIp(req)}`, "RATE_LIMIT_TURNS_PER_HOUR", 300)) {
     return Response.json({ error: "تعداد درخواست‌ها زیاد است" }, { status: 429 });
   }
 

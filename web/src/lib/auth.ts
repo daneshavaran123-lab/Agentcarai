@@ -19,7 +19,7 @@ export async function adminOr401(): Promise<Response | null> {
   return Response.json({ error: "unauthorized" }, { status: 401 });
 }
 
-function safeEqual(a: string, b: string): boolean {
+export function safeEqual(a: string, b: string): boolean {
   const ha = createHash("sha256").update(a).digest();
   const hb = createHash("sha256").update(b).digest();
   return timingSafeEqual(ha, hb);

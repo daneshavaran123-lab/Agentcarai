@@ -11,7 +11,42 @@ export const OUTCOME: Record<string, string> = {
 
 export const INTEREST: Record<string, string> = { hot: "داغ", warm: "گرم", cold: "سرد" };
 
-export const CHANNEL: Record<string, string> = { web: "سایت", phone: "تلفن" };
+export type Channel = "web" | "phone" | "chat";
+
+export const CHANNEL: Record<string, string> = { web: "تماس صوتی اینترنتی", phone: "تلفن", chat: "گفت‌وگوی متنی" };
+
+/** محل آمدن مشتری (پارامتر source در لینک، ابزارک یا API پیام) */
+export const SOURCE: Record<string, string> = {
+  website: "سایت",
+  instagram: "اینستاگرام",
+  app: "اپلیکیشن",
+  telegram: "تلگرام",
+  bale: "بله",
+  eitaa: "ایتا",
+  rubika: "روبیکا",
+  whatsapp: "واتس‌اپ",
+  sms: "پیامک",
+  qr: "کد QR",
+};
+
+export function sourceLabel(source: string | null | undefined): string | null {
+  if (!source) return null;
+  return SOURCE[source] ?? source;
+}
+
+/** مثلاً «اینستاگرام · گفت‌وگوی متنی» یا «تلفن» */
+export function channelLabel(channel: string, source?: string | null): string {
+  const c = CHANNEL[channel] ?? channel;
+  const s = sourceLabel(source);
+  return s ? `${s} · ${c}` : c;
+}
+
+/** فقط حروف کوچک انگلیسی، عدد، - و _ (حداکثر ۲۴ نویسه)؛ بقیه نادیده گرفته می‌شود */
+export function cleanSource(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim().toLowerCase();
+  return /^[a-z0-9_-]{1,24}$/.test(s) ? s : null;
+}
 
 export const APPT_KIND: Record<string, string> = {
   visit: "بازدید",

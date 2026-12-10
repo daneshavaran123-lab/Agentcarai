@@ -26,7 +26,8 @@ ENV NODE_ENV=production \
     PORT=3000 \
     HOSTNAME=0.0.0.0 \
     TZ=Asia/Tehran
-RUN addgroup -S app && adduser -S app -G app
+# ffmpeg برای تبدیل فایل‌های صوتی آزمون گفتار (mp3/ogg/m4a → wav)
+RUN apk add --no-cache ffmpeg && addgroup -S app && adduser -S app -G app
 COPY --from=build /app/public ./public
 COPY --from=build --chown=app:app /app/.next/standalone ./
 COPY --from=build --chown=app:app /app/.next/static ./.next/static

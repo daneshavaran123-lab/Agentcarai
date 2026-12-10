@@ -4,7 +4,7 @@
 // برای تست بدون کلید: LLM_PROVIDER=mock
 
 import { mockChat } from "../agent/mock";
-import { authHeaders, env } from "./http";
+import { authHeaders, type Cfg } from "./http";
 
 export type ToolCall = { id: string; name: string; arguments: string };
 
@@ -29,24 +29,32 @@ export type ChatRequest = {
 export type ChatResponse = { content: string; toolCalls: ToolCall[] };
 
 export interface LlmProvider {
+  id: string;
   name: string;
+  model: string;
   /** native: فراخوانی ابزار استاندارد؛ json: ابزارها از طریق خروجی JSON */
   toolMode: "native" | "json";
   chat(req: ChatRequest): Promise<ChatResponse>;
 }
 
 class OpenAICompatibleProvider implements LlmProvider {
-  name = "openai-compatible";
   toolMode: "native" | "json";
-  constructor() {
-    this.toolMode = env("LLM_TOOL_MODE", "json") === "native" ? "native" : "json";
+  model: string;
+  constructor(
+    public id: string,
+    public name: string,
+    private cfg: Cfg,
+  ) {
+    this.toolMode = cfg("TOOL_MODE", "json") === "native" ? "native" : "json";
+    this.model = cfg("MODEL");
   }
 
   async chat(req: ChatRequest): Promise<ChatResponse> {
-    const baseUrl = env("LLM_BASE_URL").replace(/\/+$/, "");
-    if (!baseUrl) throw new Error("LLM_BASE_URL تنظیم نشده است");
+    const env = this.cfg;
+    const baseUrl = env("BASE_URL").replace(/\/+$/, "");
+    if (!baseUrl) throw new Error("نشانی مدل زبانی (BASE_URL) تنظیم نشده است");
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    Object.assign(headers, authHeaders("LLM_"));
+    Object.assign(headers, authHeaders(env));
 
     const messages = req.messages.map((m) => {
       if (m.role === "assistant" && m.tool_calls?.length) {
@@ -64,10 +72,10 @@ class OpenAICompatibleProvider implements LlmProvider {
     });
 
     const body: Record<string, unknown> = {
-      model: env("LLM_MODEL"),
+      model: env("MODEL"),
       messages,
-      temperature: req.temperature ?? Number(env("LLM_TEMPERATURE", "0.3")),
-      max_tokens: req.maxTokens ?? Number(env("LLM_MAX_TOKENS", "700")),
+      temperature: req.temperature ?? Number(env("TEMPERATURE", "0.3")),
+      max_tokens: req.maxTokens ?? Number(env("MAX_TOKENS", "700")),
       stream: false,
     };
     if (req.tools?.length && this.toolMode === "native") {
@@ -75,7 +83,7 @@ class OpenAICompatibleProvider implements LlmProvider {
       body.tool_choice = "auto";
     }
 
-    const timeout = Number(env("LLM_TIMEOUT_MS", "30000"));
+    const timeout = Number(env("TIMEOUT_MS", "30000")) || 30000;
     let lastErr: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -117,28 +125,17 @@ class OpenAICompatibleProvider implements LlmProvider {
 }
 
 class MockProvider implements LlmProvider {
-  name = "mock";
+  id = "mock";
+  name = "حالت نمایشی";
+  model = "mock";
   toolMode = "json" as const;
   async chat(req: ChatRequest): Promise<ChatResponse> {
     return { content: mockChat(req.messages), toolCalls: [] };
   }
 }
 
-let cached: LlmProvider | null = null;
+export const LLM_PROVIDERS = ["openai", "mock"] as const;
 
-export function getLlm(): LlmProvider {
-  if (cached) return cached;
-  const p = env("LLM_PROVIDER", env("LLM_BASE_URL") ? "openai" : "mock");
-  cached = p === "mock" ? new MockProvider() : new OpenAICompatibleProvider();
-  return cached;
-}
-
-export function llmStatus() {
-  const llm = getLlm();
-  return {
-    provider: llm.name,
-    model: llm.name === "mock" ? "mock" : env("LLM_MODEL"),
-    toolMode: llm.toolMode,
-    configured: llm.name === "mock" || Boolean(env("LLM_BASE_URL")),
-  };
+export function makeLlm(provider: string, id: string, name: string, cfg: Cfg): LlmProvider {
+  return provider === "mock" ? new MockProvider() : new OpenAICompatibleProvider(id, name, cfg);
 }

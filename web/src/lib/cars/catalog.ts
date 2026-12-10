@@ -131,6 +131,12 @@ export const CATALOG: CatalogBrand[] = [
     models: ["H220", "H230", "H320", "H330", "C3", "V5", "C3 کراس"],
   },
   {
+    brand: "سیتروئن",
+    aliases: ["سیتروین", "سیترون", "citroen"],
+    prefix: true,
+    models: ["C3", "C3 XR", "C4", "C5 ایرکراس", "زانتیا"],
+  },
+  {
     brand: "چانگان",
     aliases: ["چنگان", "چانگ آن", "changan"],
     prefix: true,

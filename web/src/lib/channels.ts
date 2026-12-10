@@ -4,7 +4,7 @@
 import { after } from "next/server";
 import { q, q1 } from "./db";
 import { safeEqual } from "./auth";
-import { chatIdleMinutes, finalizeCall, markCallEnded, runTurn, startCall } from "./agent/run";
+import { chatIdleMinutes, finalizeCall, markCallEnded, runTurn, startCall, type TurnInput } from "./agent/run";
 import { cleanSource } from "./labels";
 
 /** کلیدهای مجاز از CHANNEL_API_KEY (چند کلید با فاصله یا ویرگول؛ هر کلید حداقل ۲۰ نویسه) */
@@ -75,6 +75,8 @@ export type ChannelMessage = {
   name?: string | null;
   /** شماره‌ی موبایل اگر سرویس بیرونی آن را دارد (مثلاً اشتراک شماره در بله) */
   phone?: string | null;
+  /** پیام صوتی: نتیجه‌ی موتورهای گفتار و خود صدا */
+  input?: TurnInput;
 };
 
 export type ChannelReply = {
@@ -124,7 +126,7 @@ export function handleChannelMessage(msg: ChannelMessage): Promise<ChannelReply>
       await q(`UPDATE calls SET state = state || jsonb_build_object('profile_name', $2::text) WHERE id = $1`, [id, name]);
     }
 
-    const turn = await runTurn(id, msg.text);
+    const turn = await runTurn(id, msg.text, {}, msg.input ?? {});
     if (turn.endCall && (await markCallEnded(id))) closeLater(id);
     return { conversationId: id, started, greeting, userText: turn.userText, reply: turn.reply, ended: turn.endCall };
   });

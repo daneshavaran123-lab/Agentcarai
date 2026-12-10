@@ -1,4 +1,4 @@
-import { recordTtsTiming, runTurn } from "@/lib/agent/run";
+import { recordTtsTiming, recordUnheard, runTurn, type TurnInput } from "@/lib/agent/run";
 import { isInternalRequest } from "@/lib/auth";
 import { clientIp, rateLimitHourly } from "@/lib/ratelimit";
 import { listen, speak } from "@/lib/voice";
@@ -39,17 +39,23 @@ export async function POST(req: Request) {
   if (!/^[0-9a-f-]{36}$/i.test(callId)) return Response.json({ error: "callId نامعتبر" }, { status: 400 });
 
   const timings: { stt_ms?: number; llm_ms?: number; tts_ms?: number } = {};
+  const input: TurnInput = {};
   if (audioFile) {
     if (audioFile.size > 5 * 1024 * 1024) return Response.json({ error: "فایل صوتی خیلی بزرگ است" }, { status: 413 });
+    const data = Buffer.from(await audioFile.arrayBuffer());
+    const mime = audioFile.type || "audio/wav";
+    input.audio = { data, mime };
     try {
-      const heard = await listen(Buffer.from(await audioFile.arrayBuffer()), audioFile.type || "audio/wav", audioFile.name);
+      const heard = await listen(data, mime, audioFile.name);
       text = heard.text;
       timings.stt_ms = heard.ms;
+      input.stt = heard.detail;
     } catch (e) {
       console.error("STT failed", e);
       text = "";
     }
     if (!text.trim()) {
+      await recordUnheard(callId, NOT_HEARD, input, timings.stt_ms).catch((e) => console.error("record unheard", e));
       const { audio } = withAudio ? await speak(NOT_HEARD) : { audio: null };
       return Response.json({ userText: "", reply: NOT_HEARD, endCall: false, audio, timings });
     }
@@ -58,7 +64,7 @@ export async function POST(req: Request) {
   if (!text) return Response.json({ error: "متن یا صدا لازم است" }, { status: 400 });
 
   try {
-    const { reply, endCall, userText } = await runTurn(callId, text, timings);
+    const { reply, endCall, userText } = await runTurn(callId, text, timings, input);
     const { audio, ms } = withAudio ? await speak(reply) : { audio: null, ms: 0 };
     if (ms) {
       timings.tts_ms = ms;

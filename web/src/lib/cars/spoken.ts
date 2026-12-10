@@ -121,6 +121,22 @@ const bare = (w: string) => w.replace(DIACRITICS, "").replace(/آ/g, "ا");
 const numberWord = (w: string): number | undefined => NUMBER_WORDS[bare(w)];
 const letterName = (w: string): string | undefined => LETTER_NAMES[bare(w)];
 
+// بعد از این کلمه‌ها «سی سه» عدد ۳۳ است («سی سه میلیون»، «سی سه سالمه»)
+const UNIT_WORDS = ["میلیون", "ملیون", "میلیارد", "ملیارد", "تومن", "تومان", "سال", "روز", "ماه", "دقیقه", "ثانیه", "ساعت", "درصد", "کیلو", "متر", "سانت", "نفر", "قسط"];
+const UNIT_EXACT = new Set(["تا", "بار", "هزار"]);
+
+/** «سی سه» فقط وقتی حرف C و عدد ۳ است که عددی قبل یا بعدش نیاید (شماره تلفن، قیمت) */
+function letterDigitOk(out: Token[], raw: RawTok[], next: number): boolean {
+  const prev = out[out.length - 1];
+  if (prev && prev.num !== undefined && !prev.letter) return false;
+  const after = raw[next] ? bare(raw[next].raw) : "";
+  if (!after) return true;
+  if (/^[0-9۰-۹٠-٩]/.test(after) || numberWord(after) !== undefined || numberWithSuffix(after) !== undefined) return false;
+  if (after === "و") return false;
+  if (UNIT_EXACT.has(after) || UNIT_WORDS.some((u) => after.startsWith(u))) return false;
+  return true;
+}
+
 /** «یکه» = یک، «شیشه» = شیش، «پنجاس» = پنجاه (است) */
 function numberWithSuffix(w: string): number | undefined {
   const b = bare(w);
@@ -208,6 +224,15 @@ export function tokenize(text: string): Token[] {
         end = raw[j + step - 1].end;
         j += step;
         if (last) break;
+      }
+      // «سی سه»، «سی چهار» (بدون «و») می‌تواند نام مدل باشد (C3، C4)؛ اگر کنار عدد یا واحد نیست، حرف + رقم خوانده می‌شود.
+      // اگر خودرویی با این نام نباشد متن دست نمی‌خورد، و چون C3 چند خودرو است، منشی از مشتری می‌پرسد.
+      if (j === i + 2 && bare(w) === "سی" && !raw[i + 1].raw.startsWith("و") && group > 30 && group < 40 && letterDigitOk(out, raw, j)) {
+        push({ ...t, keys: ["N:30"], num: 30, letter: true });
+        const d = raw[i + 1];
+        push({ ...d, keys: [`N:${group - 30}`], num: group - 30 });
+        i = j;
+        continue;
       }
       const n = total + group;
       const tok: Token = { start: t.start, end, raw: text.slice(t.start, end), keys: [`N:${n}`], num: n };

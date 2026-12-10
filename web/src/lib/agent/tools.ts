@@ -16,11 +16,16 @@ import { getShop } from "../settings";
 import { resolveCarQuery } from "../cars/names";
 import type { ToolSpec } from "../providers/llm";
 import type { Channel } from "../labels";
+import { carFact, carFactFromCode, gate } from "./confirm";
 
 export type ToolContext = {
   callId: string;
   channel: Channel;
   callerNumber: string | null;
+  /** مشتری همین درخواست را تأیید کرده (اجرای خودکار بعد از «بله») */
+  confirmed?: boolean;
+  /** پیام این نوبت با گفتار آمده (پیام صوتی در گفت‌وگوی متنی هم) */
+  spoken?: boolean;
 };
 
 type Args = Record<string, unknown>;
@@ -105,6 +110,23 @@ async function updateCallState(callId: string, patch: Record<string, unknown>) {
     callId,
     JSON.stringify(patch),
   ]);
+}
+
+/** شماره‌ای که مدل داده (اگر نامعتبر بود، خطا) */
+function phoneArg(args: Args): { phone: string | null; error?: string } {
+  const raw = str(args.phone);
+  if (!raw) return { phone: null };
+  const phone = normalizePhone(raw);
+  return phone ? { phone } : { phone: null, error: "شماره معتبر نیست؛ دوباره و رقم به رقم بپرس" };
+}
+
+/** شماره‌ای که بدون پرسیدن داریم: شماره‌ی خود تماس یا شماره‌ی مشتری وصل‌شده */
+async function knownPhone(ctx: ToolContext): Promise<string | null> {
+  const r = await q1<{ caller_number: string | null; phone: string | null }>(
+    "SELECT c.caller_number, cu.phone FROM calls c LEFT JOIN customers cu ON cu.id = c.customer_id WHERE c.id = $1",
+    [ctx.callId],
+  );
+  return normalizePhone(r?.caller_number) ?? r?.phone ?? null;
 }
 
 /** مشتری را بر اساس شماره پیدا یا ایجاد می‌کند و به تماس وصل می‌کند */
@@ -382,12 +404,19 @@ const saveCustomerInfo: Tool = {
     additionalProperties: false,
   },
   async run(args, ctx) {
-    const cust = await ensureCustomer(ctx, str(args.name), str(args.phone));
-    if (cust.error) return { ok: false, error: cust.error };
-
+    const p = phoneArg(args);
+    if (p.error) return { ok: false, error: p.error };
     const need = needFromArgs(args);
     if (need.brand) need.brand = await resolveCarQuery(need.brand);
     if (need.model) need.model = await resolveCarQuery(need.model);
+    const wait = await gate(ctx, "save_customer_info", args, {
+      cars: [need.brand || need.model ? await carFact(need.brand, need.model) : null],
+      phone: p.phone,
+    });
+    if (wait) return wait;
+
+    const cust = await ensureCustomer(ctx, str(args.name), str(args.phone));
+    if (cust.error) return { ok: false, error: cust.error };
     const hasNeed = await upsertNeed(ctx, cust.id, need);
     if (bool(args.notify_when_available)) {
       await q("UPDATE car_requests SET notes = COALESCE(notes || ' — ', '') || $2 WHERE call_id = $1", [
@@ -478,6 +507,16 @@ const bookAppointment: Tool = {
       return { ok: false, error: "این ساعت پر است", free_times: await freeSlots() };
     }
 
+    const p = phoneArg(args);
+    if (p.error) return { ok: false, error: p.error };
+    if (!p.phone && !(await knownPhone(ctx))) return { ok: false, error: "برای ثبت وقت، اول شماره‌ی موبایل مشتری را بگیر" };
+    const wait = await gate(ctx, "book_appointment", { ...args, time }, {
+      cars: [await carFactFromCode(str(args.car_code))],
+      phone: p.phone,
+      when: `${date} ${time}`,
+    });
+    if (wait) return wait;
+
     const cust = await ensureCustomer(ctx, str(args.name), str(args.phone));
     if (cust.error) return { ok: false, error: cust.error };
     if (!cust.phone) return { ok: false, error: "برای ثبت وقت، اول شماره‌ی موبایل مشتری را بگیر" };
@@ -523,6 +562,12 @@ const requestCallback: Tool = {
     additionalProperties: false,
   },
   async run(args, ctx) {
+    const p = phoneArg(args);
+    if (p.error) return { ok: false, error: p.error };
+    if (!p.phone && !(await knownPhone(ctx))) return { ok: false, error: "برای تماس فروشنده، اول شماره‌ی موبایل مشتری را بگیر" };
+    const wait = await gate(ctx, "request_callback", args, { phone: p.phone });
+    if (wait) return wait;
+
     const cust = await ensureCustomer(ctx, str(args.name), str(args.phone));
     if (cust.error) return { ok: false, error: cust.error };
     if (!cust.phone) return { ok: false, error: "برای تماس فروشنده، اول شماره‌ی موبایل مشتری را بگیر" };
@@ -557,6 +602,14 @@ const registerSellRequest: Tool = {
     additionalProperties: false,
   },
   async run(args, ctx) {
+    const p = phoneArg(args);
+    if (p.error) return { ok: false, error: p.error };
+    const wait = await gate(ctx, "register_sell_request", args, {
+      cars: [await carFact(str(args.brand), str(args.model))],
+      phone: p.phone,
+    });
+    if (wait) return wait;
+
     const cust = await ensureCustomer(ctx, str(args.name), str(args.phone));
     if (cust.error) return { ok: false, error: cust.error };
     const row = await q1<{ id: number }>(

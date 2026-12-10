@@ -50,6 +50,8 @@ export type CarMatch = {
   source: VocabSource;
   inStock: boolean;
   changed: boolean;
+  /** خودروهای دیگری که ممکن است منظور باشند (بدون تأیید مشتری نباید ثبت شود) */
+  alternatives?: string[];
 };
 
 export type CarUnderstanding = {
@@ -57,6 +59,8 @@ export type CarUnderstanding = {
   changed: boolean;
   matches: CarMatch[];
   hints: string[];
+  /** کلمه‌هایی که فقط شبیه نام خودرو بودند (یک حرف اختلاف) */
+  fuzzy?: { heard: string; near: string[] }[];
 };
 
 // ---------- واژه‌های کمکی ----------
@@ -459,12 +463,13 @@ export function understandWith(v: Vocab, text: string): CarUnderstanding {
       const digitsOnly = cands[0].form.numeric && toks.slice(i, i + len).every((t) => /^[0-9۰-۹٠-٩]+$/.test(t.raw));
       const changed = normalizeFa(heard) !== normalizeFa(target) && !digitsOnly;
       if (changed) edits.push({ start: first.start, end: last.end, text: target });
-      matches.push({ heard, text: changed ? target : heard, names, source, inStock, changed });
+      const alternatives = names.length > 1 ? names : others.length && inStock ? [names[0], ...others] : undefined;
+      matches.push({ heard, text: changed ? target : heard, names, source, inStock, changed, ...(alternatives ? { alternatives } : {}) });
       if (names.length > 1) hints.push(`«${heard}» ممکن است ${names.join(" یا ")} باشد؛ اگر از گفتگو معلوم نیست بپرس.`);
       else if (others.length && inStock)
         hints.push(`«${heard}» را ${names[0]} (موجود) در نظر گرفتیم؛ ممکن است منظور ${others.join(" یا ")} باشد.`);
     } else {
-      matches.push({ heard, text: heard, names, source, inStock, changed: false });
+      matches.push({ heard, text: heard, names, source, inStock, changed: false, alternatives: names });
       hints.push(`«${heard}» ممکن است ${names.join(" یا ")} باشد؛ اگر از گفتگو معلوم نیست بپرس.`);
     }
     for (let j = i; j < i + len; j++) covered.add(j);
@@ -481,6 +486,7 @@ export function understandWith(v: Vocab, text: string): CarUnderstanding {
 
   // نام‌های نزدیک (یک حرف اختلاف) فقط به عنوان یادداشت
   let fuzzyCount = 0;
+  const fuzzy: { heard: string; near: string[] }[] = [];
   for (let j = 0; j < toks.length && fuzzyCount < 3; j++) {
     const t = toks[j];
     const p = t.persian;
@@ -493,6 +499,7 @@ export function understandWith(v: Vocab, text: string): CarUnderstanding {
     ).slice(0, 3);
     if (near.length) {
       hints.push(`«${t.raw}» شاید ${near.map((n) => `«${n}»`).join(" یا ")} باشد.`);
+      fuzzy.push({ heard: t.raw, near });
       fuzzyCount++;
     }
   }
@@ -505,7 +512,7 @@ export function understandWith(v: Vocab, text: string): CarUnderstanding {
     pos = e.end;
   }
   out += text.slice(pos);
-  return { text: out, changed: out !== text, matches, hints };
+  return { text: out, changed: out !== text, matches, hints, ...(fuzzy.length ? { fuzzy } : {}) };
 }
 
 /** یادداشت برای مدل زبانی درباره‌ی نام‌های پیام آخر */

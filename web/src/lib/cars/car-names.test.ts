@@ -67,6 +67,11 @@ const KEEP = [
   "کرولا دارین",
   "پرسید قیمتش چنده",
   "شیشه‌ش شکسته",
+  "قیمتش سی سه میلیون کمتره",
+  "سی سه سالمه",
+  "شماره‌م صفر نهصد و پونزده سی سه",
+  "سی و سه تومن",
+  "سی‌وسه",
 ];
 
 test("نام‌های گفتاری درست می‌شوند", () => {
@@ -125,4 +130,31 @@ test("متن راهنمای تبدیل گفتار: نام‌های موجودی 
   assert.ok(prompt.length <= 300, String(prompt.length));
   assert.ok(prompt.trimEnd().endsWith("ایکس ۵۵."), prompt);
   assert.ok(prompt.includes("پژو ۲۰۶"));
+});
+
+test("مثال‌های مشخصات پروژه: C3، X55، ۲۰۷، تیگو ۷", () => {
+  const inv: InventoryRow[] = [
+    ["پژو", "۲۰۷"], ["ام وی ام", "X55"], ["مدیران خودرو", "فونیکس تیگو ۷ پرو"], ["چری", "تیگو ۷"],
+  ].map(([brand, model]) => ({ brand, model, aliases: null }));
+  const v = buildVocab([], inv);
+  const names = (t: string) => understandWith(v, t).matches.flatMap((m) => [...m.names, ...(m.alternatives ?? [])]);
+
+  // «سی تری» و «سی سه» هم برلیانس است هم سیتروئن: هر دو گزارش می‌شوند تا منشی بپرسد
+  for (const t of ["سی تری دارین", "سی سه دارین"]) {
+    const n = names(t);
+    assert.ok(n.includes("سیتروئن C3") && n.includes("برلیانس C3"), `${t}: ${n.join(" / ")}`);
+  }
+  for (const t of ["سیتروئن سی سه دارین", "سیتروئن سی تری دارین"]) {
+    const u = understandWith(v, t);
+    assert.equal(u.text, "سیتروئن C3 دارین");
+    assert.deepEqual(u.matches.map((m) => m.names), [["سیتروئن C3"]]);
+  }
+  for (const t of ["ایکس پنجاه و پنج", "ام وی ام ایکس ۵۵", "ام وی ام ایکس پنجاه و پنج"]) {
+    assert.deepEqual(names(t), ["ام وی ام X55"], t);
+  }
+  assert.deepEqual(names("دویست و هفت"), ["پژو ۲۰۷"]);
+  for (const t of ["تیگو هفت دارین", "تیگو سون"]) {
+    const n = names(t);
+    assert.ok(n.includes("چری تیگو ۷") && n.includes("فونیکس تیگو ۷"), `${t}: ${n.join(" / ")}`);
+  }
 });

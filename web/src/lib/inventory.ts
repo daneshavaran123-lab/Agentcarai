@@ -3,6 +3,7 @@
 
 import crypto from "node:crypto";
 import ExcelJS from "exceljs";
+import { cellText } from "./excel";
 import { ensureSchema, pool, q } from "./db";
 import { formatToman, normalizeFa, toEnDigits } from "./persian";
 import { getShop } from "./settings";
@@ -50,19 +51,6 @@ export type ImportResult = {
 
 // ---------- خواندن مقدار سلول ----------
 
-function cellText(v: ExcelJS.CellValue): string {
-  if (v == null) return "";
-  if (typeof v === "string") return v.trim();
-  if (typeof v === "number" || typeof v === "boolean") return String(v);
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  if (typeof v === "object") {
-    if ("richText" in v) return v.richText.map((r) => r.text).join("").trim();
-    if ("result" in v) return cellText(v.result as ExcelJS.CellValue);
-    if ("text" in v) return String(v.text).trim();
-    if ("error" in v) return "";
-  }
-  return String(v).trim();
-}
 
 const SCALES: Record<string, number> = { میلیارد: 1e9, میلیون: 1e6, هزار: 1e3 };
 

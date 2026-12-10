@@ -13,20 +13,33 @@ export function getByPath(obj: unknown, path: string): unknown {
   }, obj);
 }
 
-/** هدر احراز هویت را از متغیرهای محیطی با پیشوند داده‌شده می‌سازد (مثلاً STT_ یا TTS_) */
-export function authHeaders(prefix: string): Record<string, string> {
-  const key = env(`${prefix}API_KEY`);
-  if (!key) return {};
-  const header = env(`${prefix}AUTH_HEADER`, "Authorization");
-  // پیش‌فرض: «Bearer» فقط برای هدر Authorization؛ برای بدون پیشوند مقدار خالی بگذارید
-  const raw = process.env[`${prefix}AUTH_PREFIX`];
-  const valuePrefix = raw !== undefined ? raw.trim() : header.toLowerCase() === "authorization" ? "Bearer" : "";
-  return { [header]: valuePrefix ? `${valuePrefix} ${key}` : key };
+/** خواندن تنظیم یک سرویس: از متغیر محیطی (با پیشوند) یا از تنظیمات پنل */
+export type Cfg = (name: string, fallback?: string) => string;
+
+/** تنظیم از متغیرهای محیطی با پیشوند، مثلاً envCfg("STT_")("URL") = STT_URL */
+export function envCfg(prefix: string): Cfg {
+  return (name, fallback = "") => {
+    const raw = process.env[prefix + name];
+    if (raw === undefined) return fallback;
+    const v = raw.trim();
+    // «STT_AUTH_PREFIX=» (خالی) یعنی بدون پیشوند
+    if (!v && name === "AUTH_PREFIX") return "-";
+    return v || fallback;
+  };
 }
 
-/** فیلدهای اضافه به صورت JSON در متغیر محیطی، مثل {"model":"default","language":"fa"} */
-export function extraFields(name: string): Record<string, string> {
-  const raw = env(name);
+/** هدر احراز هویت از API_KEY ، AUTH_HEADER و AUTH_PREFIX (مقدار «-» = بدون پیشوند) */
+export function authHeaders(cfg: Cfg): Record<string, string> {
+  const key = cfg("API_KEY");
+  if (!key) return {};
+  const header = cfg("AUTH_HEADER", "Authorization");
+  const prefix = cfg("AUTH_PREFIX") || (header.toLowerCase() === "authorization" ? "Bearer" : "");
+  return { [header]: prefix && prefix !== "-" ? `${prefix} ${key}` : key };
+}
+
+/** فیلدهای اضافه به صورت JSON، مثل {"model":"default","language":"fa"} */
+export function extraFields(cfg: Cfg, name: string): Record<string, string> {
+  const raw = cfg(name);
   if (!raw) return {};
   try {
     const obj = JSON.parse(raw);

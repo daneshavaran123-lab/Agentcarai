@@ -91,3 +91,40 @@ export async function sttVocabulary(): Promise<SttVocabulary> {
     return { names: [], prompt: "" };
   }
 }
+
+/**
+ * تلفظ تازه برای یک خودرو به «نام خودروها» اضافه می‌کند («سیتروئن C3 = سی تری»).
+ * اگر خط آن خودرو هست، فقط تلفظ به آن خط اضافه می‌شود.
+ */
+export async function addPronunciation(name: string, alias: string): Promise<boolean> {
+  const n = name.trim().replace(/[=\n]/g, " ").slice(0, 80);
+  const a = alias.trim().replace(/[=\n،,]/g, " ").replace(/\s+/g, " ").slice(0, 80);
+  if (!n || !a) return false;
+  const { setSetting } = await import("../settings");
+  const current = (await getCarVocabSetting()).text ?? "";
+  const lines = current.split(/\r?\n/);
+  const flat = (s: string) => s.trim().replace(/\s+/g, " ");
+  const idx = lines.findIndex((l) => !l.trim().startsWith("#") && flat(l.split("=")[0]) === flat(n));
+  if (idx >= 0) {
+    const eq = lines[idx].indexOf("=");
+    const rest = eq >= 0 ? lines[idx].slice(eq + 1) : "";
+    const aliases = parseCustomVocab(lines[idx])[0]?.aliases ?? [];
+    if (aliases.some((x) => flat(x) === a) || flat(n) === a) return false;
+    lines[idx] = `${flat(n)} = ${[rest.trim(), a].filter(Boolean).join("، ")}`;
+  } else {
+    lines.push(`${n} = ${a}`);
+  }
+  await setSetting(CAR_VOCAB_KEY, { text: lines.join("\n").replace(/^\n+/, "") });
+  invalidateCarVocab();
+  return true;
+}
+
+/** نام همه‌ی خودروها (برای پیشنهاد در فرم‌های پنل) */
+export async function carNameList(limit = 600): Promise<string[]> {
+  try {
+    const v = await getCarVocab();
+    return [...new Set(v.entries.filter((e) => !e.brandOnly).map((e) => e.name))].slice(0, limit);
+  } catch {
+    return [];
+  }
+}

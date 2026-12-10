@@ -289,6 +289,74 @@ CREATE UNIQUE INDEX IF NOT EXISTS calls_external_active_idx ON calls (source, ex
   WHERE status = 'active' AND external_user IS NOT NULL;
 `,
   },
+  {
+    id: "0006_stt_review_eval",
+    sql: String.raw`
+-- صدای مشتری برای بازبینی خطای تشخیص گفتار (فقط وقتی در پنل روشن باشد؛ بعد از چند روز خودکار پاک می‌شود)
+CREATE TABLE IF NOT EXISTS call_audio (
+  id         bigserial PRIMARY KEY,
+  call_id    uuid NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+  mime       text NOT NULL,
+  data       bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS call_audio_created_idx ON call_audio (created_at);
+
+-- نتیجه‌ی موتورهای گفتار (اصلی/دوم، اطمینان، هم‌نظری درباره‌ی نام خودرو) و اصلاح مدیر
+ALTER TABLE call_messages ADD COLUMN IF NOT EXISTS stt jsonb;
+ALTER TABLE call_messages ADD COLUMN IF NOT EXISTS audio_id bigint REFERENCES call_audio(id) ON DELETE SET NULL;
+ALTER TABLE call_messages ADD COLUMN IF NOT EXISTS corrected_text text;
+ALTER TABLE call_messages ADD COLUMN IF NOT EXISTS corrected_car text;
+ALTER TABLE call_messages ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+CREATE INDEX IF NOT EXISTS call_messages_review_idx ON call_messages (id DESC)
+  WHERE role = 'user' AND (stt IS NOT NULL OR audio_id IS NOT NULL);
+
+-- آزمون گفتار: نمونه‌های صوتی با متن درست
+CREATE TABLE IF NOT EXISTS eval_samples (
+  id           bigserial PRIMARY KEY,
+  audio        bytea NOT NULL,
+  mime         text NOT NULL,
+  duration_ms  int,
+  reference    text NOT NULL DEFAULT '',
+  expected_car text,
+  tags         text,
+  source       text NOT NULL DEFAULT 'upload' CHECK (source IN ('upload', 'recording', 'call')),
+  message_id   bigint REFERENCES call_messages(id) ON DELETE SET NULL,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS eval_runs (
+  id          bigserial PRIMARY KEY,
+  name        text,
+  engines     jsonb NOT NULL,
+  options     jsonb NOT NULL DEFAULT '{}'::jsonb,
+  status      text NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'failed', 'stopped')),
+  total       int NOT NULL DEFAULT 0,
+  done        int NOT NULL DEFAULT 0,
+  error       text,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS eval_results (
+  run_id     bigint NOT NULL REFERENCES eval_runs(id) ON DELETE CASCADE,
+  sample_id  bigint NOT NULL REFERENCES eval_samples(id) ON DELETE CASCADE,
+  engine     text NOT NULL,
+  text       text NOT NULL DEFAULT '',
+  confidence real,
+  ms         int,
+  error      text,
+  cer        real,
+  wer        real,
+  cars       text[],
+  maybe      text[],
+  outcome    text,
+  detail     jsonb,
+  PRIMARY KEY (run_id, sample_id, engine)
+);
+`,
+  },
 ];
 
 // خودروهای نمونه برای نمایش؛ فقط با SEED_SAMPLE_CARS=true و وقتی جدول خودروها خالی است

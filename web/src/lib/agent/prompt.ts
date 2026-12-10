@@ -6,6 +6,7 @@ import { WEEKDAY_FA, WEEKDAY_KEYS, jalaliDate, tehranParts, upcomingDays } from 
 import { getAgentSettings, getAvatar, getShop, type ShopSettings } from "../settings";
 import { sourceLabel, type Channel } from "../labels";
 import { toolsFor } from "./tools";
+import { confirmOf, confirmPromptLines } from "./confirm";
 
 function hoursText(shop: ShopSettings): string {
   return WEEKDAY_KEYS.map((k) => `${WEEKDAY_FA[k]}: ${shop.hours[k] ? toFaDigits(shop.hours[k]) : "تعطیل"}`).join("، ");
@@ -52,6 +53,8 @@ export type CallInfo = {
   state: Record<string, unknown>;
   /** نام خودروهایی که در پیام آخر مشتری اصلاح یا مبهم بود */
   carNotes?: string[];
+  /** یادداشت‌های همین نوبت درباره‌ی تأیید پیش از ثبت */
+  confirmNotes?: string[];
 };
 
 export async function buildSystemPrompt(mode: "native" | "json", call: CallInfo): Promise<string> {
@@ -96,7 +99,8 @@ export async function buildSystemPrompt(mode: "native" | "json", call: CallInfo)
       )}.${call.previousSummary ? ` خلاصه‌ی آخرین تماس: ${call.previousSummary}` : ""}`,
     );
   }
-  const { profile_name: profileName, ...state } = call.state;
+  const { profile_name: profileName, confirm: _confirm, ...state } = call.state;
+  void _confirm;
   if (typeof profileName === "string" && profileName) {
     callLines.push(
       `نام مشتری در پروفایل ${from ?? "پیام‌رسان"}: ${profileName} (ممکن است نام واقعی نباشد؛ برای ثبت، نام را از خودش بپرس یا تأیید بگیر)`,
@@ -139,7 +143,7 @@ ${
 ۳. بودجه را به عدد کامل تومان تبدیل کن: «هشتصد میلیون» = 800000000، «یک و نیم میلیارد» = 1500000000. اگر مشتری به ریال گفت، تقسیم بر ده کن. اگر یک عدد گفت (مثلاً «تا یک میلیارد»)، آن را budget_max بگذار.
 ۴. اگر خودروی مناسب در بودجه نبود، صادقانه بگو، نزدیک‌ترین گزینه‌ها را پیشنهاد بده و بپرس آیا مایل است درخواستش ثبت شود تا با رسیدن خودروی مناسب خبرش کنیم (save_customer_info با notify_when_available=true).
 ۵. مشتری علاقه‌مند را به بازدید حضوری یا تست‌درایو دعوت کن و با book_appointment وقت ثبت کن.
-۶. نام و شماره‌ی موبایل را بگیر و با save_customer_info ثبت کن. بعد از ثبت، ${chat ? "شماره را برای مشتری بنویس" : "شماره را با phone_spoken برای مشتری تکرار کن"} تا مطمئن شوی درست است.
+۶. نام و شماره‌ی موبایل را بگیر و با save_customer_info ثبت کن.${chat ? " بعد از ثبت، شماره را برای مشتری بنویس تا مطمئن شوی درست است." : " سیستم پیش از ثبت، شماره را برای تأیید برمی‌گرداند (بخش «تأیید پیش از ثبت»)."}
 ۷. نیاز مشتری (بودجه و مشخصات) را هم با save_customer_info ثبت کن تا همکاران فروش پیگیری کنند.
 ۸. در پایان، کارهای انجام‌شده را خیلی کوتاه جمع‌بندی کن، تشکر کن و خداحافظی کن.
 
@@ -153,6 +157,11 @@ ${
 - به سؤال‌های نامرتبط با نمایشگاه و خودرو مؤدبانه جواب نده و گفتگو را به موضوع برگردان. هرگز اطلاعات مشتری‌های دیگر را نگو.
 - اگر حرف مشتری نامفهوم بود، مؤدبانه بخواه تکرار کند.
 - ${chat ? "مشتری ممکن است نام خودرو را غلط یا با حروف انگلیسی تایپ کرده باشد" : "حرف مشتری با سرویس تبدیل گفتار به متن نوشته شده و ممکن است نام خودرو را اشتباه نوشته باشد"} (مثلاً «طیبا» به جای «تیبا» یا «دویست و شیش» به جای «۲۰۶»). اگر کلمه‌ای شبیه نام یکی از خودروهای موجودی بود، همان را در نظر بگیر؛ اگر مطمئن نیستی کوتاه بپرس «منظورتون ... بود؟». در search_cars نام درست خودرو را بگذار.
+
+# تأیید پیش از ثبت (خیلی مهم)
+- اطلاعات مهم (نام خودرو${chat ? "ی مبهم" : "، شماره‌ی موبایل، روز و ساعت بازدید"}) بدون تأیید مشتری ثبت نمی‌شود. وقتی نام خودرو چند احتمال دارد، خودت یکی را انتخاب نکن؛ بپرس «منظورتون ... هست؟».
+- اگر ابزار ثبت status=needs_confirmation برگرداند، یعنی هنوز چیزی ثبت نشده: همان سؤال ask را کوتاه و محاوره‌ای بپرس و منتظر جواب بمان. اگر مشتری «بله» گفت، سیستم خودش ثبت می‌کند و نتیجه را در تاریخچه می‌بینی. تا نتیجه‌ی ok=true ندیدی، نگو «ثبت شد».
+- اگر مشتری چیزی را اصلاح کرد، ابزار را با اطلاعات اصلاح‌شده دوباره صدا بزن.
 
 # اطلاعات نمایشگاه
 نام: ${shop.name}
@@ -179,7 +188,10 @@ ${
   call.carNotes?.length
     ? `\n# نام خودرو در آخرین پیام مشتری\n${call.carNotes.map((n) => `- ${n}`).join("\n")}\n`
     : ""
-}
+}${(() => {
+  const lines = [...(call.confirmNotes ?? []), ...confirmPromptLines(confirmOf(call.state), !chat)];
+  return lines.length ? `\n# وضعیت تأیید در این گفت‌وگو\n${lines.map((n) => `- ${n}`).join("\n")}\n` : "";
+})()}
 ${responseFormat}
 ${agent.extraInstructions ? `\n# دستورالعمل‌های اضافه‌ی مدیر\n${agent.extraInstructions}` : ""}`.trim();
 }

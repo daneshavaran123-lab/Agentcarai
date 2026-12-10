@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge, PageHeader, Section } from "@/components/ui";
+import { SttReview } from "@/components/stt-review";
+import type { SttDetail } from "@/lib/stt-hybrid";
 import { requireAdmin } from "@/lib/auth";
 import { jalaliDateTimeShort } from "@/lib/calendar";
 import { q, q1 } from "@/lib/db";
@@ -17,6 +19,13 @@ const TOOL_LABEL: Record<string, string> = {
   register_sell_request: "ثبت فروش/معاوضه",
   end_call: "پایان تماس",
 };
+
+function toolSummary(name: string | null, result: Record<string, unknown> | null): string {
+  const label = TOOL_LABEL[name ?? ""] ?? name ?? "";
+  if (result?.status === "needs_confirmation") return `${label} — منتظر تأیید مشتری: «${String(result.ask ?? "")}»`;
+  if (result?.confirmed) return `${label} — ${result.ok ? "ثبت شد بعد از تأیید مشتری" : "تأیید شد ولی ثبت نشد"}`;
+  return label;
+}
 
 export default async function CallDetail({ params }: PageProps<"/admin/calls/[id]">) {
   await requireAdmin();
@@ -57,6 +66,11 @@ export default async function CallDetail({ params }: PageProps<"/admin/calls/[id
       stt_ms: number | null;
       llm_ms: number | null;
       tts_ms: number | null;
+      stt: SttDetail | null;
+      audio_id: number | null;
+      corrected_text: string | null;
+      corrected_car: string | null;
+      reviewed_at: string | null;
       created_at: string;
     }>("SELECT * FROM call_messages WHERE call_id = $1 ORDER BY id", [id]),
     q<{ id: number; kind: string; scheduled_at: string; status: string }>(
@@ -122,7 +136,7 @@ export default async function CallDetail({ params }: PageProps<"/admin/calls/[id
             {messages.map((m) =>
               m.role === "tool" ? (
                 <details key={m.id} className="mx-auto max-w-md rounded-lg bg-gray-50 px-3 py-1 text-xs text-gray-500">
-                  <summary className="cursor-pointer">⚙️ {TOOL_LABEL[m.tool_name ?? ""] ?? m.tool_name}</summary>
+                  <summary className="cursor-pointer">⚙️ {toolSummary(m.tool_name, m.tool_result)}</summary>
                   <pre className="ltr mt-2 overflow-x-auto text-left whitespace-pre-wrap">{JSON.stringify({ args: m.tool_args, result: m.tool_result }, null, 1)}</pre>
                 </details>
               ) : (
@@ -135,6 +149,7 @@ export default async function CallDetail({ params }: PageProps<"/admin/calls/[id
                         شنیده‌شده: {m.heard}
                       </div>
                     )}
+                    {m.role === "user" && (m.stt || m.audio_id) && <SttReview m={m} />}
                     {(m.stt_ms || m.llm_ms || m.tts_ms) && (
                       <div className="mt-1 text-[10px] opacity-50">
                         {[m.stt_ms && `گفتار ${toFaDigits(m.stt_ms)}ms`, m.llm_ms && `مدل ${toFaDigits(m.llm_ms)}ms`, m.tts_ms && `صدا ${toFaDigits(m.tts_ms)}ms`].filter(Boolean).join(" · ")}

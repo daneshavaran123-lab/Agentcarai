@@ -2,6 +2,7 @@ import { channelApiEnabled, channelAuthorized, cleanExternalUser, endChannelConv
 import { cleanSource } from "@/lib/labels";
 import { rateLimitHourly } from "@/lib/ratelimit";
 import { listen } from "@/lib/voice";
+import type { TurnInput } from "@/lib/agent/run";
 
 export const dynamic = "force-dynamic";
 
@@ -57,10 +58,15 @@ export async function POST(req: Request) {
   }
 
   let text = typeof fields.text === "string" ? fields.text : "";
+  const input: TurnInput = {};
   if (audio) {
     if (audio.size > 10 * 1024 * 1024) return Response.json({ error: "فایل صوتی خیلی بزرگ است (حداکثر ۱۰ مگابایت)" }, { status: 413 });
     try {
-      const heard = await listen(Buffer.from(await audio.arrayBuffer()), audio.type || "audio/ogg", audio.name || "voice.ogg");
+      const data = Buffer.from(await audio.arrayBuffer());
+      const mime = audio.type || "audio/ogg";
+      input.audio = { data, mime };
+      const heard = await listen(data, mime, audio.name || "voice.ogg");
+      input.stt = heard.detail;
       text = [text.trim(), heard.text.trim()].filter(Boolean).join(" ");
     } catch (e) {
       console.error("channel STT failed", e);
@@ -77,6 +83,7 @@ export async function POST(req: Request) {
       text,
       name: typeof fields.name === "string" ? fields.name : null,
       phone: typeof fields.phone === "string" ? fields.phone : null,
+      input,
     });
     return Response.json(res);
   } catch (e) {

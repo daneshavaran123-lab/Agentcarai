@@ -21,6 +21,7 @@ liara login
 
 ```bash
 openssl rand -hex 32   # SESSION_SECRET
+openssl rand -hex 32   # SETTINGS_SECRET
 openssl rand -hex 24   # N8N_WEBHOOK_SECRET
 ```
 
@@ -63,6 +64,7 @@ liara env set --app davoudi-ai \
   "DATABASE_URL=postgresql://root:<رمز>@<شناسه‌ی پایگاه داده>:5432/postgres" \
   "ADMIN_PASSWORD=<رمز ورود پنل>" \
   "SESSION_SECRET=<رشته‌ی تصادفی>" \
+  "SETTINGS_SECRET=<رشته‌ی تصادفی دیگر>" \
   "COOKIE_SECURE=true" \
   "TZ=Asia/Tehran" \
   "SEED_SAMPLE_CARS=false" \
@@ -70,7 +72,9 @@ liara env set --app davoudi-ai \
   "N8N_WEBHOOK_BASE_URL=https://n8n.davoudi.ir/webhook"
 ```
 
-بعداً سرویس‌های هوش مصنوعی را هم همین‌طور اضافه کنید (`LLM_*`، `STT_*`، `TTS_*`؛ راهنما: [providers.md](providers.md)). تا وقتی `LLM_PROVIDER` تنظیم نشده، منشی در حالت نمایشی کار می‌کند.
+سرویس‌های هوش مصنوعی را بعداً در پنل ← «سرویس‌های هوش مصنوعی» تعریف کنید، یا همین‌طور با متغیرهای `LLM_*`، `STT_*` و `TTS_*` (راهنما: [providers.md](providers.md)). تا وقتی مدل زبانی تعریف نشده، منشی در حالت نمایشی کار می‌کند. `SETTINGS_SECRET` کلیدهای API واردشده در پنل را رمز می‌کند؛ بعد از وارد کردن کلیدها عوضش نکنید.
+
+پلتفرم Next.js لیارا `ffmpeg` ندارد: نمونه‌های «آزمون گفتار» را WAV بارگذاری کنید، وگرنه شبیه‌سازی تلفن روی آن‌ها اعمال نمی‌شود.
 
 | متغیر | توضیح |
 |---|---|

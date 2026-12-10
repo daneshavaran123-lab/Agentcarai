@@ -1,11 +1,10 @@
 // کمک‌تابع‌های صوتی مشترک بین تماس وب و درگاه تلفن
 
-import { sttVocabulary } from "./cars/names";
-import { getStt } from "./providers/stt";
-import { getTts } from "./providers/tts";
+import { aiStatus, getTts } from "./ai-services";
+import { recognize, type SttDetail } from "./stt-hybrid";
 
 export async function speak(text: string): Promise<{ audio: { mime: string; base64: string } | null; ms: number }> {
-  const tts = getTts();
+  const tts = await getTts();
   if (!tts || !text) return { audio: null, ms: 0 };
   const t0 = Date.now();
   try {
@@ -17,18 +16,12 @@ export async function speak(text: string): Promise<{ audio: { mime: string; base
   }
 }
 
-export async function listen(audio: Buffer, mime: string, filename?: string): Promise<{ text: string; ms: number }> {
-  const stt = getStt();
-  if (!stt) throw new Error("سرویس تبدیل گفتار به متن تنظیم نشده است");
-  const t0 = Date.now();
-  const { names, prompt } = await sttVocabulary();
-  const text = await stt.transcribe(audio, mime, filename, { vocab: names, prompt });
-  return { text, ms: Date.now() - t0 };
+/** گفتار به متن با موتور اصلی و در صورت نیاز موتور دوم (stt-hybrid) */
+export async function listen(audio: Buffer, mime: string, filename?: string): Promise<{ text: string; ms: number; detail: SttDetail }> {
+  return recognize(audio, mime, filename);
 }
 
-export function voiceStatus() {
-  return {
-    stt: getStt()?.name ?? null,
-    tts: getTts()?.name ?? null,
-  };
+export async function voiceStatus() {
+  const s = await aiStatus();
+  return { stt: s.stt, tts: s.tts };
 }

@@ -77,6 +77,8 @@ function describe(c: CarLite) {
 }
 
 function replyToToolResult(name: string, r: Record<string, unknown>): string {
+  // تأیید پیش از ثبت: سؤال را عیناً بپرس
+  if (r.status === "needs_confirmation" && typeof r.ask === "string") return reply(r.ask);
   if (r.error) {
     const free = Array.isArray(r.free_times) && r.free_times.length ? ` ساعت‌های خالی: ${toFaDigits((r.free_times as string[]).join("، "))}.` : "";
     const err = String(r.error);
@@ -104,6 +106,7 @@ function replyToToolResult(name: string, r: Record<string, unknown>): string {
       return reply(`${describe(c)}. رنگ ${c.color ?? "نامشخص"} و وضعیت بدنه ${c.body_status ?? "نامشخص"}. دوست دارید از نزدیک ببینیدش؟`);
     }
     case "save_customer_info":
+      if (r.confirmed) return reply("ممنون، ثبت شد. اگر بخواید وقت بازدید هم هماهنگ می‌کنیم.");
       return reply(
         r.phone_spoken
           ? `ممنون، اطلاعاتتون ثبت شد. شماره‌ی ${String(r.phone_spoken)}، درسته؟ اگر بخواید وقت بازدید هم هماهنگ می‌کنیم.`
@@ -185,6 +188,10 @@ export function mockChat(messages: ChatMessage[]): string {
   const text = normalizeFa(content);
   const knownPhone = system.match(/"customer_phone":"(\d+)"/)?.[1] ?? system.match(/شماره‌ی تماس‌گیرنده: (0\d{10})/)?.[1];
   const lastResults = system.match(/"last_results":\[([^\]]*)\]/)?.[1]?.match(/"([^"]+)"/)?.[1];
+
+  if (/^(نه|نخیر|خیر)(\s|$)|اشتباه|درست نیست/.test(text) && system.includes("درست نیست؛ چیزی ثبت نشد")) {
+    return reply("ببخشید. لطفاً اطلاعات درست رو دوباره بفرمایید.");
+  }
 
   if (/(خداحافظ|خدانگهدار|کاری ندارم|فعلا کاری|بای)/.test(text)) {
     return reply("خواهش می‌کنم، ممنون از تماستون. روز خوبی داشته باشید، خدانگهدار.", true);

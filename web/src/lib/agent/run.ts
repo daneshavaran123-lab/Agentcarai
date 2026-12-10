@@ -5,11 +5,15 @@ import { cleanForChat, cleanForSpeech, normalizePhone, toFaDigits } from "../per
 import { jalaliDate, tehranParts } from "../calendar";
 import { APPT_KIND, INTEREST, OUTCOME, type Channel } from "../labels";
 import { getAgentSettings, getAvatar, getShop, renderGreeting } from "../settings";
-import { getLlm, type ChatMessage } from "../providers/llm";
+import { getLlm } from "../ai-services";
+import type { ChatMessage } from "../providers/llm";
 import { notifyN8n } from "../n8n";
 import { understandCarNames } from "../cars/names";
 import { carNotes } from "../cars/vocab";
+import { saveCallAudio, purgeOldAudio, type IncomingAudio } from "../call-audio";
+import type { SttDetail } from "../stt-hybrid";
 import { buildSystemPrompt, SUMMARY_PROMPT } from "./prompt";
+import { beforeTurn } from "./confirm";
 import { runTool, toolsFor, type ToolContext } from "./tools";
 
 const MAX_TOOL_STEPS = 4;
@@ -135,10 +139,18 @@ async function loadCallContext(call: CallRow) {
   return { customerName, previousCalls, previousSummary };
 }
 
+export type TurnInput = {
+  /** نتیجه‌ی موتورهای گفتار (اصلی/دوم) برای بازبینی و تشخیص ناهم‌نظری درباره‌ی نام خودرو */
+  stt?: SttDetail | null;
+  /** صدای مشتری (فقط اگر نگه‌داری صدا در پنل روشن باشد ذخیره می‌شود) */
+  audio?: IncomingAudio | null;
+};
+
 export async function runTurn(
   callId: string,
   userText: string,
   timings: Timings = {},
+  input: TurnInput = {},
 ): Promise<{ reply: string; endCall: boolean; userText: string }> {
   const call = await q1<CallRow>("SELECT * FROM calls WHERE id = $1", [callId]);
   if (!call) throw new Error("تماس پیدا نشد");
@@ -147,16 +159,40 @@ export async function runTurn(
   // نام خودروها: «دویست و شیش» → «پژو ۲۰۶»؛ متن خام در ستون heard می‌ماند
   const understood = await understandCarNames(userText);
   const text = understood.text;
-  await q("INSERT INTO call_messages (call_id, role, content, heard, stt_ms) VALUES ($1, 'user', $2, $3, $4)", [
-    callId,
-    text,
-    understood.changed ? userText : null,
-    timings.stt_ms ?? null,
-  ]);
+  const lastAssistant = await q1<{ content: string }>(
+    "SELECT content FROM call_messages WHERE call_id = $1 AND role = 'assistant' ORDER BY id DESC LIMIT 1",
+    [callId],
+  );
+  const audioId = await saveCallAudio(callId, input.audio).catch((e) => (console.error("save audio", e), null));
+  await q(
+    "INSERT INTO call_messages (call_id, role, content, heard, stt_ms, stt, audio_id) VALUES ($1, 'user', $2, $3, $4, $5, $6)",
+    [callId, text, understood.changed ? userText : null, timings.stt_ms ?? null, input.stt ? JSON.stringify(input.stt) : null, audioId],
+  );
 
-  const llm = getLlm();
+  const llm = await getLlm();
   const mode = llm.toolMode;
-  const ctx: ToolContext = { callId, channel: call.channel, callerNumber: call.caller_number };
+  const ctx: ToolContext = { callId, channel: call.channel, callerNumber: call.caller_number, spoken: Boolean(input.stt) };
+
+  // تأیید پیش از ثبت: اگر مشتری درخواستِ در انتظار را تأیید کرد، همان ثبت می‌شود
+  const pre = await beforeTurn({
+    callId,
+    channel: call.channel,
+    state: call.state ?? {},
+    userText: text,
+    understood,
+    stt: input.stt,
+    lastAssistant: lastAssistant?.content ?? null,
+  });
+  const confirmNotes = [...pre.notes];
+  if (pre.execute) {
+    const result = await runTool(pre.execute.tool, pre.execute.args, { ...ctx, confirmed: true });
+    await saveToolMessage(callId, pre.execute.tool, pre.execute.args, { ...result, confirmed: true });
+    if (result.ok === false || result.error) {
+      confirmNotes[0] = `مشتری تأیید کرد ولی ثبت انجام نشد: ${String(result.error ?? "خطا")}. مشکل را ساده بگو و راه بعدی را پیشنهاد بده.`;
+    }
+  }
+  // وضعیت تازه (تأییدها، نام‌های مبهم و ثبت‌های همین نوبت)
+  const state = (await q1<{ state: Record<string, unknown> }>("SELECT state FROM calls WHERE id = $1", [callId]))?.state ?? {};
 
   const rows = (
     await q<MessageRow>(
@@ -171,9 +207,10 @@ export async function runTurn(
     channel: call.channel,
     source: call.source,
     callerNumber: call.caller_number,
-    state: call.state ?? {},
+    state,
     ...extra,
     carNotes: carNotes(understood),
+    confirmNotes,
   });
   const messages: ChatMessage[] = [{ role: "system", content: system }, ...historyToMessages(rows, mode)];
   const tools = mode === "native" ? toolsFor("native").map(({ name, description, parameters }) => ({ name, description, parameters })) : undefined;
@@ -291,7 +328,7 @@ async function summarize(callId: string): Promise<{ summary: string | null; inte
     .join("\n")
     .slice(-12000);
   try {
-    const res = await getLlm().chat({
+    const res = await (await getLlm()).chat({
       messages: [
         { role: "system", content: SUMMARY_PROMPT },
         { role: "user", content: transcript },
@@ -404,7 +441,22 @@ export function chatIdleMinutes(): number {
  * تماس‌هایی که بی‌فعالیت مانده‌اند را می‌بندد (مثلاً وقتی کاربر صفحه را بسته):
  * تماس صوتی بعد از ۱۰ دقیقه، گفت‌وگوی متنی بعد از CHAT_IDLE_MINUTES (پیش‌فرض ۳۰ دقیقه)
  */
+/** صدایی که فهمیده نشد: برای بازبینی ثبت می‌شود و در تاریخچه می‌ماند تا مدل بداند تکرار خواسته شد */
+export async function recordUnheard(callId: string, reply: string, input: TurnInput = {}, sttMs?: number) {
+  const call = await q1<{ status: string }>("SELECT status FROM calls WHERE id = $1", [callId]);
+  if (!call || call.status !== "active") return;
+  const audioId = await saveCallAudio(callId, input.audio).catch(() => null);
+  if (!audioId && !input.stt) return;
+  await q(
+    "INSERT INTO call_messages (call_id, role, content, stt_ms, stt, audio_id) VALUES ($1, 'user', '(نامفهوم)', $2, $3, $4)",
+    [callId, sttMs ?? null, input.stt ? JSON.stringify(input.stt) : null, audioId],
+  );
+  await q("INSERT INTO call_messages (call_id, role, content) VALUES ($1, 'assistant', $2)", [callId, reply]);
+  await q("UPDATE calls SET last_activity_at = now() WHERE id = $1", [callId]);
+}
+
 export async function closeStaleCalls() {
+  await purgeOldAudio().catch((e) => console.error("purge audio", e));
   const stale = await q<{ id: string }>(
     `SELECT id FROM calls
       WHERE status = 'active'

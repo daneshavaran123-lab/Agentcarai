@@ -46,7 +46,7 @@ export default async function Dashboard() {
   const funnel = await q<Funnel>(`
     WITH c AS (
       SELECT cl.id, cl.customer_id,
-             CASE WHEN cl.source IN ('instagram', 'ig_dm', 'ig_story') THEN 'instagram'
+             CASE WHEN cl.source = 'instagram' OR left(cl.source, 3) = 'ig_' THEN 'instagram'
                   WHEN cl.channel = 'phone' THEN 'phone'
                   ELSE COALESCE(cl.source, 'website') END AS src
         FROM calls cl

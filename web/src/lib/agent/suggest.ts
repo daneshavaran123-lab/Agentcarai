@@ -220,10 +220,23 @@ function tomanShort(n: number): string {
 }
 
 /** تفاوت‌های قطعی خودروها (فقط از داده‌های ثبت‌شده) */
+/** «الف، ب و ج» */
+function faList(items: string[]): string {
+  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join("، ")} و ${items[items.length - 1]}`;
+}
+
+function kmText(km: number): string {
+  if (km <= 0) return "صفر کیلومتر";
+  return km >= 1000 ? `${toFaDigits(Math.round(km / 1000))} هزار کیلومتر` : `${toFaDigits(km)} کیلومتر`;
+}
+
 export function compareFacts(cars: RankCar[], specs: Map<number, CarSpec>): string[] {
   const out: string[] = [];
   if (cars.length < 2) return out;
-  const names = new Map(cars.map((c) => [c.id, title(c)]));
+  // نام کوتاه (برند و مدل) اگر بین این خودروها یکتا باشد؛ وگرنه با تیپ
+  const short = cars.map((c) => [c.brand, c.model].filter(Boolean).join(" "));
+  const unique = new Set(short).size === short.length;
+  const names = new Map(cars.map((c, i) => [c.id, unique ? short[i] : title(c)]));
   const n = (c: RankCar) => names.get(c.id)!;
 
   const priced = cars.filter((c) => c.price_toman);
@@ -233,18 +246,29 @@ export function compareFacts(cars: RankCar[], specs: Map<number, CarSpec>): stri
     const diff = hi.price_toman! - lo.price_toman!;
     if (diff >= 1e6) out.push(`${n(lo)} حدود ${tomanShort(diff)} ارزان‌تر از ${n(hi)} است.`);
   }
+  // سال و کارکرد: با دو خودرو «X نوتر از Y»، با بیشتر فهرست مقدار هر کدام (تا معلوم باشد در برابر کدام)
   const years = cars.filter((c) => jalaliYear(c.year));
   if (years.length >= 2) {
     const sorted = [...years].sort((a, b) => jalaliYear(b.year)! - jalaliYear(a.year)!);
-    if (jalaliYear(sorted[0].year)! > jalaliYear(sorted[sorted.length - 1].year)!) {
-      out.push(`${n(sorted[0])} نوتر است (مدل ${toFaDigits(sorted[0].year!)} در برابر ${toFaDigits(sorted[sorted.length - 1].year!)}).`);
+    const [newest, oldest] = [sorted[0], sorted[sorted.length - 1]];
+    if (jalaliYear(newest.year)! > jalaliYear(oldest.year)!) {
+      out.push(
+        sorted.length === 2
+          ? `${n(newest)} نوتر از ${n(oldest)} است (مدل ${toFaDigits(newest.year!)} در برابر ${toFaDigits(oldest.year!)}).`
+          : `سال ساخت: ${faList(sorted.map((c) => `${n(c)} مدل ${toFaDigits(c.year!)}`))}.`,
+      );
     }
   }
   const km = cars.filter((c) => c.mileage_km != null);
   if (km.length >= 2) {
     const sorted = [...km].sort((a, b) => a.mileage_km! - b.mileage_km!);
-    if (sorted[sorted.length - 1].mileage_km! - sorted[0].mileage_km! >= 5000) {
-      out.push(`${n(sorted[0])} کارکرد کمتری دارد.`);
+    const [least, most] = [sorted[0], sorted[sorted.length - 1]];
+    if (most.mileage_km! - least.mileage_km! >= 5000) {
+      out.push(
+        sorted.length === 2
+          ? `${n(least)} کارکرد کمتری از ${n(most)} دارد (${kmText(least.mileage_km!)} در برابر ${kmText(most.mileage_km!)}).`
+          : `کارکرد: ${faList(sorted.map((c) => `${n(c)} ${kmText(c.mileage_km!)}`))}.`,
+      );
     }
   }
   const fuel = cars

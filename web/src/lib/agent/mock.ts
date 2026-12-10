@@ -66,6 +66,9 @@ function replyToToolResult(name: string, r: Record<string, unknown>): string {
   switch (name) {
     case "search_cars": {
       const cars = (r.cars as CarLite[]) ?? [];
+      if (cars.length === 1) {
+        return reply(`بله، ${describe(cars[0])}. دوست دارید از نزدیک ببینیدش؟ اگر بخواید براتون وقت بازدید می‌ذارم.`);
+      }
       if (cars.length) {
         const [a, b] = cars;
         return reply(
@@ -91,8 +94,9 @@ function replyToToolResult(name: string, r: Record<string, unknown>): string {
     case "compare_cars": {
       const diffs = (r.differences as string[]) ?? [];
       const missing = (r.not_recorded as { title: string; fields: string[] }[]) ?? [];
+      const many = ((r.cars as unknown[]) ?? []).length > 2;
       return reply(
-        `${diffs.slice(0, 4).join(" ") || "مشخصات این دو خیلی به هم نزدیکه."}${missing.length ? " بعضی جزئیات رو کارشناس فروشمون دقیق‌تر می‌گه." : ""} کدومش به نیازتون نزدیک‌تره؟ می‌تونید تشریف بیارید هر دو رو از نزدیک ببینید.`,
+        `${diffs.slice(0, 4).join(" ") || "مشخصات این‌ها خیلی به هم نزدیکه."}${missing.length ? " بعضی جزئیات رو کارشناس فروشمون دقیق‌تر می‌گه." : ""} کدومش به نیازتون نزدیک‌تره؟ می‌تونید تشریف بیارید ${many ? "هر سه" : "هر دو"} رو از نزدیک ببینید.`,
       );
     }
     case "get_car_details": {
@@ -205,6 +209,13 @@ export function mockChat(messages: ChatMessage[]): string {
       text.match(/(?:^|\s)من\s+([آ-ی]{2,}(?:\s[آ-ی]{2,})?)\s+هستم/)?.[1]
     )?.replace(/\s*(هست|هستم|است|ه)$/, "");
     return tool("save_customer_info", { phone, ...(name ? { name } : {}) });
+  }
+
+  // تخفیف و قیمت نهایی: قول نده، به کارشناس و بازدید حضوری ارجاع بده
+  if (/(تخفیف|اخرش چند|اخرین قیمت|کمتر میدی|کمترش|اخرش)/.test(text)) {
+    return reply(
+      "قیمت‌ها همونیه که گفتم؛ تخفیف و قیمت نهایی رو من نمی‌تونم قول بدم و کارشناس فروشمون حضوری با شما صحبت می‌کنه. اگر بخواید یه وقت بازدید بذاریم تا خودرو رو از نزدیک ببینید و با همکارم صحبت کنید.",
+    );
   }
 
   // سؤالی که داده‌اش در سیستم نیست: حدس نزن، به کارشناس ارجاع بده

@@ -63,3 +63,12 @@ test("مقایسه: تفاوت قیمت، مصرف و نگهداری", () => {
   assert.ok(f.some((x) => x.startsWith("هزینه‌ی نگهداری")));
   assert.ok(f.some((x) => x.startsWith("گیربکس")));
 });
+
+test("مقایسه: سال و کارکرد با نام خودروی طرف مقایسه", () => {
+  const two = compareFacts([cars[1], cars[0]], specs);
+  assert.ok(two.some((x) => x.includes("پژو پارس نوتر از پژو ۲۰۶ است")), two.join("\n"));
+  assert.ok(two.some((x) => x.includes("پژو پارس کارکرد کمتری از پژو ۲۰۶ دارد (۱۰ هزار کیلومتر در برابر ۴۵ هزار کیلومتر)")), two.join("\n"));
+  const three = compareFacts([cars[3], cars[1], cars[0]], specs);
+  assert.ok(three.some((x) => x.startsWith("سال ساخت:") && x.includes("پژو ۲۰۶ مدل ۱۴۰۱")), three.join("\n"));
+  assert.ok(three.some((x) => x.startsWith("کارکرد:")), three.join("\n"));
+});

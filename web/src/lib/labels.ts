@@ -35,7 +35,8 @@ export const SOURCE: Record<string, string> = {
 
 export function sourceLabel(source: string | null | undefined): string | null {
   if (!source) return null;
-  return SOURCE[source] ?? source;
+  // لینک‌های اینستاگرامی که نمایشگاه خودش می‌سازد (ig_bio، ig_reels، ...)
+  return SOURCE[source] ?? (source.startsWith("ig_") ? `اینستاگرام (${source.slice(3)})` : source);
 }
 
 /** مثلاً «اینستاگرام · گفت‌وگوی متنی» یا «تلفن» */

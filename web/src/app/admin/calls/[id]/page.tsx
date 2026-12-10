@@ -47,6 +47,7 @@ export default async function CallDetail({ params }: PageProps<"/admin/calls/[id
       id: number;
       role: string;
       content: string;
+      heard: string | null;
       tool_name: string | null;
       tool_args: Record<string, unknown> | null;
       tool_result: Record<string, unknown> | null;
@@ -123,6 +124,11 @@ export default async function CallDetail({ params }: PageProps<"/admin/calls/[id
                   <div className={`max-w-[85%] rounded-2xl px-4 py-2 text-sm leading-7 ${m.role === "user" ? "bg-gray-100" : "bg-brand-50 text-brand-700"}`}>
                     <div className="mb-1 text-xs opacity-60">{m.role === "user" ? "مشتری" : "دستیار"}</div>
                     {m.content}
+                    {m.heard && m.heard !== m.content && (
+                      <div className="mt-1 text-xs text-gray-500" title="متنی که سرویس تبدیل گفتار نوشت؛ نام خودرو خودکار اصلاح شد">
+                        شنیده‌شده: {m.heard}
+                      </div>
+                    )}
                     {(m.stt_ms || m.llm_ms || m.tts_ms) && (
                       <div className="mt-1 text-[10px] opacity-50">
                         {[m.stt_ms && `گفتار ${toFaDigits(m.stt_ms)}ms`, m.llm_ms && `مدل ${toFaDigits(m.llm_ms)}ms`, m.tts_ms && `صدا ${toFaDigits(m.tts_ms)}ms`].filter(Boolean).join(" · ")}

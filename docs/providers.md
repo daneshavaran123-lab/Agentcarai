@@ -88,6 +88,8 @@ STT_EXTRA_FIELDS={"language":"fa"}
 STT_RESPONSE_PATH=data.text
 ```
 
+اگر سرویس فهرست کلمه‌ی کلیدی (hotwords) می‌گیرد، نام خودروها را با `{{vocab}}` بدهید، مثلاً `STT_EXTRA_FIELDS={"language":"fa","hotwords":"{{vocab}}"}`. جزئیات: [فهم نام خودرو](car-names.md).
+
 اگر سرویس فایل را با لینک یا base64 در JSON می‌خواهد یا پردازشش غیرهمزمان است (اول شناسه، بعد نتیجه)، یک تابع کوچک در `web/src/lib/providers/stt.ts` اضافه کنید؛ ساختار آن برای همین ساده نگه داشته شده است.
 
 ### `STT_PROVIDER=openai` — Whisper روی سرور خودتان
@@ -99,6 +101,8 @@ STT_PROVIDER=openai
 STT_BASE_URL=http://<سرور>:8000/v1
 STT_MODEL=<نام مدل در آن سرور>
 ```
+
+نام خودروهای موجودی و بازار با فیلد `prompt` همراه هر صدا فرستاده می‌شود تا Whisper آن‌ها را درست بنویسد (`STT_PROMPT=auto`). جزئیات: [فهم نام خودرو](car-names.md).
 
 ---
 

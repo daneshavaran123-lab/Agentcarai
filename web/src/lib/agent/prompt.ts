@@ -47,6 +47,8 @@ export type CallInfo = {
   previousCalls: number;
   previousSummary: string | null;
   state: Record<string, unknown>;
+  /** نام خودروهایی که در پیام آخر مشتری اصلاح یا مبهم بود */
+  carNotes?: string[];
 };
 
 export async function buildSystemPrompt(mode: "native" | "json", call: CallInfo): Promise<string> {
@@ -123,6 +125,7 @@ ${toolsAsText(mode)}`
 - اگر ابزاری خطا برگرداند، مشکل را ساده به مشتری بگو و راه بعدی را پیشنهاد بده.
 - به سؤال‌های نامرتبط با نمایشگاه و خودرو مؤدبانه جواب نده و گفتگو را به موضوع برگردان. هرگز اطلاعات مشتری‌های دیگر را نگو.
 - اگر حرف مشتری نامفهوم بود، مؤدبانه بخواه تکرار کند.
+- حرف مشتری با سرویس تبدیل گفتار به متن نوشته شده و ممکن است نام خودرو را اشتباه نوشته باشد (مثلاً «طیبا» به جای «تیبا» یا «دویست و شیش» به جای «۲۰۶»). اگر کلمه‌ای شبیه نام یکی از خودروهای موجودی بود، همان را در نظر بگیر؛ اگر مطمئن نیستی کوتاه بپرس «منظورتون ... بود؟». در search_cars نام درست خودرو را بگذار.
 
 # اطلاعات نمایشگاه
 نام: ${shop.name}
@@ -145,7 +148,11 @@ ${overview}
 
 # این تماس
 ${callLines.join("\n")}
-
+${
+  call.carNotes?.length
+    ? `\n# نام خودرو در آخرین پیام مشتری\n${call.carNotes.map((n) => `- ${n}`).join("\n")}\n`
+    : ""
+}
 ${responseFormat}
 ${agent.extraInstructions ? `\n# دستورالعمل‌های اضافه‌ی مدیر\n${agent.extraInstructions}` : ""}`.trim();
 }

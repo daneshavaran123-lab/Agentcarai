@@ -12,6 +12,7 @@ const ITEMS = [
   { href: "/admin/sell", label: "فروش و معاوضه" },
   { href: "/admin/callbacks", label: "درخواست تماس" },
   { href: "/admin/inventory", label: "موجودی خودرو" },
+  { href: "/admin/vocabulary", label: "نام خودروها" },
   { href: "/admin/sms", label: "پیامک‌ها" },
   { href: "/admin/settings", label: "تنظیمات" },
 ];

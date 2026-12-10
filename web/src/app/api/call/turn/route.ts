@@ -58,13 +58,13 @@ export async function POST(req: Request) {
   if (!text) return Response.json({ error: "متن یا صدا لازم است" }, { status: 400 });
 
   try {
-    const { reply, endCall } = await runTurn(callId, text, timings);
+    const { reply, endCall, userText } = await runTurn(callId, text, timings);
     const { audio, ms } = withAudio ? await speak(reply) : { audio: null, ms: 0 };
     if (ms) {
       timings.tts_ms = ms;
       await recordTtsTiming(callId, ms);
     }
-    return Response.json({ userText: text, reply, endCall, audio, timings });
+    return Response.json({ userText, reply, endCall, audio, timings });
   } catch (e) {
     console.error("turn failed", e);
     return Response.json({ error: e instanceof Error ? e.message : "خطا" }, { status: 500 });

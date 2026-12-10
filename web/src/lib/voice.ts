@@ -1,5 +1,6 @@
 // کمک‌تابع‌های صوتی مشترک بین تماس وب و درگاه تلفن
 
+import { sttVocabulary } from "./cars/names";
 import { getStt } from "./providers/stt";
 import { getTts } from "./providers/tts";
 
@@ -20,7 +21,8 @@ export async function listen(audio: Buffer, mime: string, filename?: string): Pr
   const stt = getStt();
   if (!stt) throw new Error("سرویس تبدیل گفتار به متن تنظیم نشده است");
   const t0 = Date.now();
-  const text = await stt.transcribe(audio, mime, filename);
+  const { names, prompt } = await sttVocabulary();
+  const text = await stt.transcribe(audio, mime, filename, { vocab: names, prompt });
   return { text, ms: Date.now() - t0 };
 }
 

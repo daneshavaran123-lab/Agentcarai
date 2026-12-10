@@ -256,6 +256,22 @@ CREATE TABLE IF NOT EXISTS assets (
 );
 `,
   },
+  {
+    id: "0004_car_names",
+    sql: String.raw`
+-- متن خامی که سرویس تبدیل گفتار به متن شنید (content همان متن با نام خودروی اصلاح‌شده است)
+ALTER TABLE call_messages ADD COLUMN IF NOT EXISTS heard text;
+
+-- نام‌های دیگر هر خودرو (از ستون «نام‌های دیگر» اکسل) که در جستجو هم پیدا شود
+ALTER TABLE cars ADD COLUMN IF NOT EXISTS aliases text;
+DROP INDEX IF EXISTS cars_search_trgm_idx;
+ALTER TABLE cars DROP COLUMN IF EXISTS search_text;
+ALTER TABLE cars ADD COLUMN search_text text GENERATED ALWAYS AS (
+  normalize_fa(brand || ' ' || model || ' ' || coalesce(trim, '') || ' ' || coalesce(aliases, ''))
+) STORED;
+CREATE INDEX IF NOT EXISTS cars_search_trgm_idx ON cars USING gin (search_text gin_trgm_ops);
+`,
+  },
 ];
 
 // خودروهای نمونه برای نمایش؛ فقط با SEED_SAMPLE_CARS=true و وقتی جدول خودروها خالی است

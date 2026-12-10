@@ -4,3 +4,4 @@ node_modules
 .env*
 *.tsbuildinfo
 npm-debug.log*
+.test-build

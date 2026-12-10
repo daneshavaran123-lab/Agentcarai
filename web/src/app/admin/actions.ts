@@ -6,6 +6,8 @@ import { q } from "@/lib/db";
 import { DEFAULT_AGENT, getAvatar, setSetting, type AgentSettings, type AvatarSettings, type ShopSettings } from "@/lib/settings";
 import { WEEKDAY_KEYS } from "@/lib/calendar";
 import { normalizePhone, toEnDigits } from "@/lib/persian";
+import { CAR_VOCAB_KEY, invalidateCarVocab } from "@/lib/cars/names";
+import { parseCustomVocab } from "@/lib/cars/vocab";
 
 const TABLES = {
   appointment: { table: "appointments", statuses: ["scheduled", "confirmed", "done", "cancelled", "no_show"], path: "/admin/appointments" },
@@ -86,4 +88,15 @@ export async function saveSettings(_prev: { message: string }, formData: FormDat
   await setSetting("avatar", avatar);
   revalidatePath("/admin/settings");
   return { message: "تنظیمات ذخیره شد." };
+}
+
+/** نام‌ها و تلفظ‌هایی که نمایشگاه برای خودروها نوشته (صفحه‌ی «نام خودروها») */
+export async function saveCarVocab(_prev: { message: string }, formData: FormData): Promise<{ message: string }> {
+  await requireAdmin();
+  const text = String(formData.get("vocab") ?? "").replace(/\r\n/g, "\n").slice(0, 20000);
+  const lines = parseCustomVocab(text);
+  await setSetting(CAR_VOCAB_KEY, { text });
+  invalidateCarVocab();
+  revalidatePath("/admin/vocabulary");
+  return { message: `ذخیره شد؛ ${lines.length.toLocaleString("fa-IR")} نام` };
 }

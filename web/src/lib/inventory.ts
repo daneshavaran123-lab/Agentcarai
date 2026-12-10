@@ -7,10 +7,12 @@ import { ensureSchema, pool, q } from "./db";
 import { formatToman, normalizeFa, toEnDigits } from "./persian";
 import { getShop } from "./settings";
 import { notifyN8n } from "./n8n";
+import { invalidateCarVocab } from "./cars/names";
 
 type ColKey =
   | "code" | "brand" | "model" | "trim" | "year" | "color" | "mileage_km" | "gearbox" | "fuel"
-  | "body_type" | "condition" | "body_status" | "price_toman" | "negotiable" | "installment" | "status" | "description";
+  | "body_type" | "condition" | "body_status" | "price_toman" | "negotiable" | "installment" | "status" | "description"
+  | "aliases";
 
 export const COLUMNS: { key: ColKey; header: string; aliases: string[]; width: number; options?: string[] }[] = [
   { key: "code", header: "کد", aliases: ["کد", "کد خودرو", "code", "id"], width: 10 },
@@ -30,6 +32,8 @@ export const COLUMNS: { key: ColKey; header: string; aliases: string[]; width: n
   { key: "installment", header: "فروش اقساطی", aliases: ["فروش اقساطی", "اقساطی", "اقساط", "installment"], width: 11, options: ["بله", "خیر"] },
   { key: "status", header: "وضعیت", aliases: ["وضعیت", "موجودی", "وضعیت فروش", "status"], width: 12, options: ["موجود", "رزرو", "فروخته‌شده", "مخفی"] },
   { key: "description", header: "توضیحات", aliases: ["توضیحات", "توضیح", "description", "notes"], width: 30 },
+  // تلفظ یا نوشتار دیگر نام خودرو، تا دستیار در گفتگو و جستجو بفهمد («توسن، آی ایکس سی و پنج»)
+  { key: "aliases", header: "نام‌های دیگر", aliases: ["نام‌های دیگر", "نام دیگر", "اسم‌های دیگر", "اسم دیگر", "تلفظ", "aliases"], width: 24 },
 ];
 
 export type ImportResult = {
@@ -207,6 +211,7 @@ export async function importInventory(buffer: Buffer, filename: string, fullSync
         installment: parseBool(get("installment")),
         status: parseStatus(get("status")),
         description: get("description") || null,
+        aliases: get("aliases") || null,
       },
     });
   }
@@ -239,21 +244,24 @@ export async function importInventory(buffer: Buffer, filename: string, fullSync
         const res = await client.query<{ inserted: boolean; id: number; prev_status: string | null; prev_price: number | null }>(
           `WITH prev AS (SELECT status, price_toman FROM cars WHERE code = $1)
            INSERT INTO cars (code, brand, model, trim, year, color, mileage_km, gearbox, fuel, body_type, condition,
-                             body_status, price_toman, negotiable, installment, status, description, last_import_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+                             body_status, price_toman, negotiable, installment, status, description, aliases,
+                             last_import_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
            ON CONFLICT (code) DO UPDATE SET
              brand = EXCLUDED.brand, model = EXCLUDED.model, trim = EXCLUDED.trim, year = EXCLUDED.year,
              color = EXCLUDED.color, mileage_km = EXCLUDED.mileage_km, gearbox = EXCLUDED.gearbox, fuel = EXCLUDED.fuel,
              body_type = EXCLUDED.body_type, condition = EXCLUDED.condition, body_status = EXCLUDED.body_status,
              price_toman = EXCLUDED.price_toman, negotiable = EXCLUDED.negotiable, installment = EXCLUDED.installment,
              status = EXCLUDED.status, description = EXCLUDED.description, last_import_id = EXCLUDED.last_import_id,
+             -- اگر فایل ستون «نام‌های دیگر» نداشت، نام‌های قبلی پاک نشود
+             aliases = CASE WHEN $20::boolean THEN EXCLUDED.aliases ELSE cars.aliases END,
              updated_at = now()
            RETURNING (xmax = 0) AS inserted, id,
                      (SELECT status FROM prev) AS prev_status, (SELECT price_toman FROM prev) AS prev_price`,
           [
             data.code, data.brand, data.model, data.trim, data.year, data.color, data.mileage_km, data.gearbox,
             data.fuel, data.body_type, data.condition, data.body_status, data.price_toman, data.negotiable,
-            data.installment, data.status, data.description, importId,
+            data.installment, data.status, data.description, data.aliases, importId, cols.has("aliases"),
           ],
         );
         await client.query("RELEASE SAVEPOINT car_row");
@@ -293,6 +301,7 @@ export async function importInventory(buffer: Buffer, filename: string, fullSync
     client.release();
   }
 
+  invalidateCarVocab();
   const matchedRequests = await matchRequests(freshIds);
   return {
     importId,
@@ -373,8 +382,8 @@ export async function matchRequests(carIds: number[]): Promise<number> {
 // ---------- قالب و خروجی اکسل ----------
 
 const SAMPLE_ROWS: Record<string, unknown>[] = [
-  { code: "A-1", brand: "پژو", model: "۲۰۷", trim: "دنده‌ای پانوراما", year: 1403, color: "سفید", mileage_km: 0, gearbox: "دنده‌ای", fuel: "بنزینی", body_type: "هاچبک", condition: "صفر", body_status: "بی‌رنگ", price_toman: 1150000000, negotiable: "خیر", installment: "بله", status: "موجود", description: "" },
-  { code: "A-2", brand: "تویوتا", model: "کمری", trim: "هیبرید GLX", year: 2018, color: "مشکی", mileage_km: 95000, gearbox: "اتوماتیک", fuel: "هیبرید", body_type: "سدان", condition: "کارکرده", body_status: "یک لکه رنگ", price_toman: 3900000000, negotiable: "بله", installment: "خیر", status: "موجود", description: "سرویس‌ها در نمایندگی" },
+  { code: "A-1", brand: "پژو", model: "۲۰۷", trim: "دنده‌ای پانوراما", year: 1403, color: "سفید", mileage_km: 0, gearbox: "دنده‌ای", fuel: "بنزینی", body_type: "هاچبک", condition: "صفر", body_status: "بی‌رنگ", price_toman: 1150000000, negotiable: "خیر", installment: "بله", status: "موجود", description: "", aliases: "" },
+  { code: "A-2", brand: "تویوتا", model: "کمری", trim: "هیبرید GLX", year: 2018, color: "مشکی", mileage_km: 95000, gearbox: "اتوماتیک", fuel: "هیبرید", body_type: "سدان", condition: "کارکرده", body_status: "یک لکه رنگ", price_toman: 3900000000, negotiable: "بله", installment: "خیر", status: "موجود", description: "سرویس‌ها در نمایندگی", aliases: "کامری" },
 ];
 
 export async function buildWorkbook(rows: Record<string, unknown>[]): Promise<Buffer> {
@@ -414,6 +423,8 @@ export async function buildWorkbook(rows: Record<string, unknown>[]): Promise<Bu
     "۵. اگر گزینه‌ی «همگام‌سازی کامل» را بزنید، خودروهایی که در فایل نیستند از موجودی مخفی می‌شوند.",
     "۶. ستون‌های «قابل مذاکره» و «فروش اقساطی»: بله یا خیر.",
     "۷. دستیار هوشمند فقط خودروهای «موجود» و «رزرو» را به مشتری معرفی می‌کند.",
+    "۸. ستون «نام‌های دیگر» اختیاری است: تلفظ یا نوشتار دیگر نام خودرو، جدا با ویرگول (مثلاً برای «توسان»: توسن، آی ایکس سی و پنج). دستیار این نام‌ها را در گفتگو و جستجو می‌فهمد.",
+    "   شکل گفتاری عدد و حرف («دویست و شش» برای ۲۰۶، «اس فایو» برای S5) و نام‌های رایج بازار را لازم نیست بنویسید.",
   ].forEach((t, i) => {
     const cell = help.getCell(`A${i + 1}`);
     cell.value = t;
@@ -431,7 +442,7 @@ const STATUS_FA: Record<string, string> = { available: "موجود", reserved: "
 export async function exportInventory(): Promise<Buffer> {
   const cars = await q<Record<string, unknown>>(
     `SELECT code, brand, model, trim, year, color, mileage_km, gearbox, fuel, body_type, condition, body_status,
-            price_toman, negotiable, installment, status, description
+            price_toman, negotiable, installment, status, description, aliases
        FROM cars ORDER BY status = 'available' DESC, brand, model`,
   );
   return buildWorkbook(

@@ -13,6 +13,7 @@ import {
 } from "../persian";
 import { jalaliDate, minutesToHHMM, parseHours, tehranParts, tehranToDate } from "../calendar";
 import { getShop } from "../settings";
+import { resolveCarQuery } from "../cars/names";
 import type { ToolSpec } from "../providers/llm";
 
 export type ToolContext = {
@@ -244,7 +245,9 @@ const searchCars: Tool = {
       return `$${params.length}`;
     };
 
-    const query = str(args.query);
+    // «دویست و شیش» / «طیبا» → «پژو ۲۰۶» / «تیبا»
+    const rawQuery = str(args.query);
+    const query = rawQuery ? await resolveCarQuery(rawQuery) : undefined;
     const words = query ? normalizeFa(query).split(" ").filter((w) => w.length > 0) : [];
     for (const w of words) where.push(`search_text LIKE ${p(`%${w}%`)}`);
 
@@ -382,6 +385,8 @@ const saveCustomerInfo: Tool = {
     if (cust.error) return { ok: false, error: cust.error };
 
     const need = needFromArgs(args);
+    if (need.brand) need.brand = await resolveCarQuery(need.brand);
+    if (need.model) need.model = await resolveCarQuery(need.model);
     const hasNeed = await upsertNeed(ctx, cust.id, need);
     if (bool(args.notify_when_available)) {
       await q("UPDATE car_requests SET notes = COALESCE(notes || ' — ', '') || $2 WHERE call_id = $1", [

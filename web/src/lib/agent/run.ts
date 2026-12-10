@@ -7,6 +7,8 @@ import { APPT_KIND, INTEREST, OUTCOME } from "../labels";
 import { getAgentSettings, getAvatar, getShop, renderGreeting } from "../settings";
 import { getLlm, type ChatMessage } from "../providers/llm";
 import { notifyN8n } from "../n8n";
+import { understandCarNames } from "../cars/names";
+import { carNotes } from "../cars/vocab";
 import { buildSystemPrompt, SUMMARY_PROMPT } from "./prompt";
 import { runTool, toolsFor, type ToolContext } from "./tools";
 
@@ -129,14 +131,18 @@ export async function runTurn(
   callId: string,
   userText: string,
   timings: Timings = {},
-): Promise<{ reply: string; endCall: boolean }> {
+): Promise<{ reply: string; endCall: boolean; userText: string }> {
   const call = await q1<CallRow>("SELECT * FROM calls WHERE id = $1", [callId]);
   if (!call) throw new Error("تماس پیدا نشد");
-  if (call.status === "ended") return { reply: "", endCall: true };
+  if (call.status === "ended") return { reply: "", endCall: true, userText };
 
-  await q("INSERT INTO call_messages (call_id, role, content, stt_ms) VALUES ($1, 'user', $2, $3)", [
+  // نام خودروها: «دویست و شیش» → «پژو ۲۰۶»؛ متن خام در ستون heard می‌ماند
+  const understood = await understandCarNames(userText);
+  const text = understood.text;
+  await q("INSERT INTO call_messages (call_id, role, content, heard, stt_ms) VALUES ($1, 'user', $2, $3, $4)", [
     callId,
-    userText,
+    text,
+    understood.changed ? userText : null,
     timings.stt_ms ?? null,
   ]);
 
@@ -158,6 +164,7 @@ export async function runTurn(
     callerNumber: call.caller_number,
     state: call.state ?? {},
     ...extra,
+    carNotes: carNotes(understood),
   });
   const messages: ChatMessage[] = [{ role: "system", content: system }, ...historyToMessages(rows, mode)];
   const tools = mode === "native" ? toolsFor("native").map(({ name, description, parameters }) => ({ name, description, parameters })) : undefined;
@@ -221,7 +228,7 @@ export async function runTurn(
     llmMs,
   ]);
   await q("UPDATE calls SET turns = turns + 1, last_activity_at = now() WHERE id = $1", [callId]);
-  return { reply, endCall };
+  return { reply, endCall, userText: text };
 }
 
 async function saveToolMessage(callId: string, name: string, args: unknown, result: unknown) {

@@ -28,7 +28,8 @@ async function replaceAsset(slot: Slot, newId: number | null): Promise<AvatarSet
   const old = avatar[FIELD[slot]];
   const next: AvatarSettings = { ...avatar, [FIELD[slot]]: newId };
   if (slot === "main" && newId && next.style === "builtin") next.style = "image";
-  if (slot === "idleVideo" && newId) next.style = "video";
+  // در حالت «زنده» کلیپ فقط جایگزین است و حالت عوض نمی‌شود
+  if (slot === "idleVideo" && newId && next.style !== "live") next.style = "video";
   if (slot === "main" && !newId) {
     // بدون تصویر اصلی، تصویر دهان‌باز هم بی‌معنی است
     await dropAsset(next.talkingImageId);

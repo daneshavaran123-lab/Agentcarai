@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  serverExternalPackages: ["pg", "exceljs"],
+  serverExternalPackages: ["pg", "exceljs", "mpg123-decoder"],
   poweredByHeader: false,
   async headers() {
     const common = [

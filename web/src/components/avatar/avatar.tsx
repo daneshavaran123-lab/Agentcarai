@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AvatarView } from "@/lib/avatar";
 
 /**
- * آواتار دستیار: یک شخصیت متحرک آماده (SVG)، تصویر دلخواه، یا ویدئوی واقعی
- * (یک کلیپ ساکت و یک کلیپ در حال صحبت که هنگام صدای دستیار جابه‌جا می‌شوند).
+ * آواتار دستیار: یک شخصیت متحرک آماده (SVG)، تصویر دلخواه، ویدئوی واقعی
+ * (یک کلیپ ساکت و یک کلیپ در حال صحبت که هنگام صدای دستیار جابه‌جا می‌شوند)،
+ * یا چهره‌ی زنده از موتور GPU (liveStream: ویدئو و صدای WebRTC با لب هم‌گام).
  *
  * برای جایگزینی با آواتار سه‌بعدی یا هم‌گام‌سازی لب کافی است کامپوننتی با همین ورودی‌ها بسازید:
  *   state     → idle | listening | thinking | speaking
@@ -22,6 +23,8 @@ type Props = {
   getLevel?: () => number;
   userLevel?: number;
   size?: number;
+  /** جریان موتور آواتار زنده؛ تا وصل نشده null (کلیپ یا تصویر جایش دیده می‌شود) */
+  liveStream?: MediaStream | null;
 };
 
 const SKIN = "#f3c9a5";
@@ -41,13 +44,15 @@ function shade(hex: string, amount: number): string {
   return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`;
 }
 
-export function Avatar({ view, state, getLevel, userLevel = 0, size = 168 }: Props) {
+export function Avatar({ view, state, getLevel, userLevel = 0, size = 168, liveStream = null }: Props) {
   const mouthRef = useRef<SVGEllipseElement>(null);
   const smileRef = useRef<SVGPathElement>(null);
   const imgTalkRef = useRef<HTMLImageElement>(null);
   const imgWrapRef = useRef<HTMLDivElement>(null);
   const vidIdleRef = useRef<HTMLVideoElement>(null);
   const vidTalkRef = useRef<HTMLVideoElement>(null);
+  const liveRef = useRef<HTMLVideoElement>(null);
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const getLevelRef = useRef(getLevel);
   const stateRef = useRef(state);
 
@@ -87,8 +92,30 @@ export function Avatar({ view, state, getLevel, userLevel = 0, size = 168 }: Pro
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const useVideo = view.style === "video" && Boolean(view.idleVideo);
-  const useImage = !useVideo && view.style === "image" && Boolean(view.image);
+  // در حالت زنده، تا جریان برسد همان کلیپ، تصویر یا شخصیت آماده نشان داده می‌شود
+  const shown =
+    view.style === "live" ? (liveStream ? "live" : view.idleVideo ? "video" : view.image ? "image" : "builtin") : view.style;
+  const useLive = shown === "live";
+  const useVideo = shown === "video" && Boolean(view.idleVideo);
+  const useImage = shown === "image" && Boolean(view.image);
+
+  // صدای دستیار از همین ویدئو پخش می‌شود؛ اگر مرورگر پخش با صدا را بست، دکمه‌ی «صدا» نشان داده می‌شود
+  useEffect(() => {
+    const v = liveRef.current;
+    if (!v || !liveStream) return;
+    v.srcObject = liveStream;
+    v.muted = false;
+    v.play()
+      .then(() => setAudioBlocked(false))
+      .catch(() => {
+        v.muted = true;
+        void v.play().catch(() => {});
+        setAudioBlocked(true);
+      });
+    return () => {
+      v.srcObject = null;
+    };
+  }, [liveStream, useLive]);
 
   // پخش خودکار بی‌صدا: ویژگی muted در HTML سرور همیشه نوشته نمی‌شود، پس اینجا هم تنظیم می‌شود
   useEffect(() => {
@@ -108,9 +135,10 @@ export function Avatar({ view, state, getLevel, userLevel = 0, size = 168 }: Pro
     state === "listening" ? "bg-emerald-400" : state === "speaking" ? "" : state === "thinking" ? "bg-amber-400" : "bg-gray-300";
   const label = view.name || "دستیار هوشمند";
   // ویدئو قاب عمودی دارد (مثل تماس تصویری)، بقیه گرد
-  const height = useVideo ? Math.round(size * 1.25) : size;
-  const round = useVideo ? "rounded-[28px]" : "rounded-full";
-  const realistic = useVideo || useImage;
+  const portrait = view.style === "live" || useVideo;
+  const height = portrait ? Math.round(size * 1.25) : size;
+  const round = portrait ? "rounded-[28px]" : "rounded-full";
+  const realistic = useLive || useVideo || useImage;
 
   return (
     <div className="relative" style={{ width: size, height }} role="img" aria-label={`آواتار ${label}`}>
@@ -119,10 +147,36 @@ export function Avatar({ view, state, getLevel, userLevel = 0, size = 168 }: Pro
         style={{ transform: `scale(${ringScale})`, background: state === "speaking" ? view.color : undefined }}
       />
       <div
-        className={`absolute inset-[6px] overflow-hidden border-4 border-white shadow-lg ${useVideo ? "rounded-[24px]" : "rounded-full"}`}
+        className={`absolute inset-[6px] overflow-hidden border-4 border-white shadow-lg ${portrait ? "rounded-[24px]" : "rounded-full"}`}
         style={{ background: `linear-gradient(180deg, ${shade(view.color, 0.55)} 0%, ${shade(view.color, 0.42)} 100%)` }}
       >
-        {useVideo ? (
+        {useLive ? (
+          <>
+            <video
+              ref={liveRef}
+              data-testid="live-avatar"
+              className="absolute inset-0 h-full w-full object-cover"
+              autoPlay
+              playsInline
+              disablePictureInPicture
+              disableRemotePlayback
+            />
+            {audioBlocked && (
+              <button
+                type="button"
+                className="absolute inset-x-0 top-2 mx-auto w-max rounded-full bg-black/60 px-3 py-1 text-xs text-white"
+                onClick={() => {
+                  const v = liveRef.current;
+                  if (!v) return;
+                  v.muted = false;
+                  void v.play().then(() => setAudioBlocked(false)).catch(() => {});
+                }}
+              >
+                🔊 روشن کردن صدا
+              </button>
+            )}
+          </>
+        ) : useVideo ? (
           <>
             <video
               ref={vidIdleRef}

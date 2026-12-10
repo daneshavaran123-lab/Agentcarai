@@ -1,5 +1,6 @@
 import { recordTtsTiming, recordUnheard, runTurn, type TurnInput } from "@/lib/agent/run";
 import { isInternalRequest } from "@/lib/auth";
+import { sayLive } from "@/lib/live-avatar/calls";
 import { clientIp, rateLimitHourly } from "@/lib/ratelimit";
 import { listen, speak } from "@/lib/voice";
 
@@ -11,6 +12,8 @@ const NOT_HEARD = "ببخشید، صداتون رو واضح نشنیدم. می�
  * یک نوبت مکالمه.
  * - multipart/form-data: callId + audio (فایل WAV) یا text
  * - application/json: { callId, text }
+ * live=true: مرورگر به آواتار زنده وصل است؛ پاسخ را چهره می‌گوید و صدای جدا فرستاده نمی‌شود
+ * (اگر موتور جواب نداد، همان صدای معمولی برمی‌گردد)
  */
 export async function POST(req: Request) {
   const internal = isInternalRequest(req);
@@ -22,19 +25,22 @@ export async function POST(req: Request) {
   let text = "";
   let audioFile: File | null = null;
   let withAudio = true;
+  let live = false;
   const type = req.headers.get("content-type") ?? "";
   if (type.includes("multipart/form-data")) {
     const form = await req.formData();
     callId = String(form.get("callId") ?? "");
     text = String(form.get("text") ?? "");
     withAudio = form.get("withAudio") !== "false";
+    live = form.get("live") === "true";
     const a = form.get("audio");
     if (a instanceof File && a.size > 0) audioFile = a;
   } else {
-    const body = (await req.json().catch(() => ({}))) as { callId?: string; text?: string; withAudio?: boolean };
+    const body = (await req.json().catch(() => ({}))) as { callId?: string; text?: string; withAudio?: boolean; live?: boolean };
     callId = body.callId ?? "";
     text = body.text ?? "";
     withAudio = body.withAudio !== false;
+    live = body.live === true;
   }
   if (!/^[0-9a-f-]{36}$/i.test(callId)) return Response.json({ error: "callId نامعتبر" }, { status: 400 });
 
@@ -56,6 +62,9 @@ export async function POST(req: Request) {
     }
     if (!text.trim()) {
       await recordUnheard(callId, NOT_HEARD, input, timings.stt_ms).catch((e) => console.error("record unheard", e));
+      if (live && (await sayLive(callId, NOT_HEARD))) {
+        return Response.json({ userText: "", reply: NOT_HEARD, endCall: false, audio: null, live: true, timings });
+      }
       const { audio } = withAudio ? await speak(NOT_HEARD) : { audio: null };
       return Response.json({ userText: "", reply: NOT_HEARD, endCall: false, audio, timings });
     }
@@ -65,6 +74,9 @@ export async function POST(req: Request) {
 
   try {
     const { reply, endCall, userText } = await runTurn(callId, text, timings, input);
+    if (live && (await sayLive(callId, reply))) {
+      return Response.json({ userText, reply, endCall, audio: null, live: true, timings });
+    }
     const { audio, ms } = withAudio ? await speak(reply) : { audio: null, ms: 0 };
     if (ms) {
       timings.tts_ms = ms;

@@ -1,5 +1,6 @@
 import { aiStatus } from "@/lib/ai-services";
 import { toAvatarView } from "@/lib/avatar";
+import { engineConfigured, iceServers } from "@/lib/live-avatar/engine";
 import { getAvatar, getShop } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +13,8 @@ export async function GET() {
     stt: Boolean(v.stt),
     tts: Boolean(v.tts),
     demo: v.llm.mock,
-    avatar: toAvatarView(avatar),
+    avatar: toAvatarView(avatar, { liveEngine: engineConfigured() }),
+    // فقط وقتی آواتار زنده انتخاب شده: STUN/TURN برای مرورگر (نشانی خود موتور هرگز)
+    ...(avatar.style === "live" && engineConfigured() ? { liveIce: iceServers() } : {}),
   });
 }

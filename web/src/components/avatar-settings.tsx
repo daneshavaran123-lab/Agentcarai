@@ -10,6 +10,9 @@ const COLORS = ["#1d4ed8", "#0f766e", "#7c3aed", "#be123c", "#b45309", "#334155"
 
 type Slot = "main" | "talking" | "idleVideo" | "talkingVideo";
 
+/** وضعیت موتور آواتار زنده (از متغیرهای سرور) */
+export type LiveEngineInfo = { configured: boolean; ttsUrl: string | null };
+
 /** پیش از بارگذاری: آیا همین مرورگر ویدئو را پخش می‌کند؟ (کدک HEVC آیفون در بیشتر مرورگرها پخش نمی‌شود) */
 function checkVideo(file: File): Promise<string | null> {
   if (file.size > AVATAR_VIDEO_MAX_BYTES) return Promise.resolve("حجم ویدئو باید کمتر از ۸ مگابایت باشد");
@@ -35,7 +38,15 @@ function checkVideo(file: File): Promise<string | null> {
 }
 
 /** بخش «آواتار دستیار» در فرم تنظیمات؛ فیلدها با همان فرم ذخیره می‌شوند و تصویرها جدا بارگذاری می‌شوند */
-export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettings; origin: string }) {
+export function AvatarSettingsSection({
+  avatar,
+  origin,
+  liveEngine,
+}: {
+  avatar: AvatarSettings;
+  origin: string;
+  liveEngine: LiveEngineInfo;
+}) {
   const router = useRouter();
   const [enabled, setEnabled] = useState(avatar.enabled);
   const [style, setStyle] = useState<AvatarSettings["style"]>(avatar.style);
@@ -48,7 +59,7 @@ export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettin
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const view = toAvatarView({ ...avatar, enabled, style, name, character, color });
+  const view = toAvatarView({ ...avatar, enabled, style, name, character, color }, { liveEngine: liveEngine.configured });
   const { image, talkingImage, idleVideo, talkingVideo } = view;
 
   function demo(state: AvatarState) {
@@ -79,7 +90,7 @@ export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettin
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? "بارگذاری ناموفق بود");
       if (slot === "main" && style === "builtin") setStyle("image");
-      if (slot === "idleVideo") setStyle("video");
+      if (slot === "idleVideo" && style !== "live") setStyle("video");
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "بارگذاری ناموفق بود");
@@ -164,6 +175,10 @@ export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettin
               <input type="radio" name="avatarStyle" value="video" checked={style === "video"} onChange={() => setStyle("video")} />
               ویدئوی واقعی
             </label>
+            <label className="flex items-center gap-1">
+              <input type="radio" name="avatarStyle" value="live" checked={style === "live"} onChange={() => setStyle("live")} />
+              چهره‌ی زنده با لب هم‌گام (سرور GPU)
+            </label>
           </div>
 
           {style === "builtin" ? (
@@ -178,13 +193,14 @@ export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettin
                 آقا
               </label>
             </div>
-          ) : style === "video" ? (
+          ) : style === "video" || style === "live" ? (
             <>
               <input type="hidden" name="avatarCharacter" value={character} />
+              {style === "live" && <LiveEnginePanel info={liveEngine} />}
               <div className="grid gap-3 md:grid-cols-2">
                 <MediaSlot
                   video
-                  title="ویدئوی حالت عادی"
+                  title={style === "live" ? "ویدئوی حالت عادی (تا وصل شدن و اگر موتور در دسترس نبود)" : "ویدئوی حالت عادی"}
                   hint="۳ تا ۱۰ ثانیه، ساکت و لبخند، پلک و حرکت کم سر"
                   url={idleVideo}
                   busy={busy === "idleVideo"}
@@ -331,6 +347,68 @@ function MediaSlot({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** وضعیت موتور آواتار زنده: تنظیم شده؟ وصل می‌شود؟ و نشانی صدای فارسی برای تنظیم موتور */
+function LiveEnginePanel({ info }: { info: LiveEngineInfo }) {
+  const [result, setResult] = useState<string>("");
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  async function probe() {
+    setBusy(true);
+    setResult("");
+    try {
+      const res = await fetch("/api/admin/avatar/engine");
+      const data = (await res.json()) as { ok?: boolean; ms?: number; detail?: string; error?: string };
+      setResult(data.ok ? `✅ موتور جواب داد (${data.ms} میلی‌ثانیه)` : `❌ ${data.error ?? data.detail ?? "وصل نشد"}`);
+    } catch {
+      setResult("❌ وصل نشد");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2 rounded-xl bg-indigo-50 p-3 text-xs leading-6 text-indigo-950">
+      <p>
+        چهره روی یک سرور GPU جدا ساخته می‌شود (موتور باز Mynah) و لب‌ها با همان صدای فارسی هر پاسخ حرکت می‌کنند.
+        شنیدن، مشاور فروش و کنترل دقت همین برنامه است. اگر موتور در دسترس یا آزاد نبود، مشتری همان کلیپ پایین را می‌بیند. راهنما: docs/live-avatar.md
+      </p>
+      {info.configured ? (
+        <div className="flex items-center gap-2">
+          <button type="button" className="btn-ghost !px-2 !py-1 text-xs" disabled={busy} onClick={() => void probe()}>
+            {busy ? "…" : "آزمایش اتصال به موتور"}
+          </button>
+          <span>{result}</span>
+        </div>
+      ) : (
+        <p className="font-medium text-amber-800">موتور تنظیم نشده: متغیر AVATAR_ENGINE_URL را روی سرور برنامه بگذارید. تا آن موقع کلیپ یا تصویر نشان داده می‌شود.</p>
+      )}
+      {info.ttsUrl ? (
+        <div>
+          <div className="mb-1">نشانی صدای فارسی برای موتور (در Mynah: tts.base_url). محرمانه است:</div>
+          <div className="flex gap-2">
+            <code className="ltr block flex-1 overflow-x-auto rounded-lg bg-white px-2 py-1 whitespace-nowrap ring-1 ring-indigo-200">{info.ttsUrl}</code>
+            <button
+              type="button"
+              className="btn-ghost !py-1 text-xs"
+              onClick={() => {
+                void navigator.clipboard?.writeText(info.ttsUrl ?? "").then(() => {
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                });
+              }}
+            >
+              {copied ? "کپی شد" : "کپی"}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <p className="text-amber-800">برای صدای فارسی موتور، AVATAR_ENGINE_TTS_KEY (دست‌کم ۲۴ نویسه‌ی تصادفی) را روی سرور برنامه بگذارید.</p>
+      )}
     </div>
   );
 }

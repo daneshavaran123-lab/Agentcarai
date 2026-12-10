@@ -85,6 +85,7 @@ liara env set --app davoudi-ai \
 | `CHANNEL_API_KEY` | فقط برای API پیام: ربات بله/تلگرام، سرویس دایرکت، n8n ([channels.md](channels.md)) |
 | `RATE_LIMIT_STARTS_PER_HOUR` | سقف شروع گفت‌وگو از هر آی‌پی در ساعت (پیش‌فرض ۳۰)؛ اگر مشتری‌های اینترنت موبایل به سقف خوردند بیشترش کنید |
 | `DB_AUTO_MIGRATE` | `false` = ساخت/به‌روزرسانی خودکار جدول‌ها خاموش |
+| `AVATAR_ENGINE_URL`، `AVATAR_ENGINE_TTS_KEY`، `AVATAR_ENGINE_KEY`، `AVATAR_ICE_SERVERS` | فقط برای چهره‌ی زنده با لب هم‌گام روی سرور GPU جدا ([live-avatar.md](live-avatar.md)) |
 
 ### استقرار
 

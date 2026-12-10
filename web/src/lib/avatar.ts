@@ -3,7 +3,8 @@ import type { AvatarSettings } from "./settings";
 
 export type AvatarView = {
   enabled: boolean;
-  style: "builtin" | "image" | "video";
+  /** live = موتور آواتار زنده؛ تا وصل شود (یا اگر نشد) کلیپ، تصویر یا شخصیت آماده دیده می‌شود */
+  style: "builtin" | "image" | "video" | "live";
   name: string;
   character: "female" | "male";
   color: string;
@@ -21,12 +22,22 @@ export const AVATAR_VIDEO_MAX_BYTES = 8 * 1024 * 1024;
 
 const assetUrl = (id: number | null | undefined) => (id ? `/api/avatar/${id}` : null);
 
-export function toAvatarView(a: AvatarSettings): AvatarView {
+/** opts.liveEngine: موتور آواتار زنده روی سرور تنظیم شده (فقط سمت سرور معلوم است) */
+export function toAvatarView(a: AvatarSettings, opts: { liveEngine?: boolean } = {}): AvatarView {
   const image = assetUrl(a.imageId);
   const idleVideo = assetUrl(a.idleVideoId);
-  // حالت انتخاب‌شده اگر فایلش بارگذاری نشده باشد، به حالت ساده‌تر برمی‌گردد: ویدئو ← تصویر ← شخصیت آماده
+  // حالت انتخاب‌شده اگر فایلش نیست، به حالت ساده‌تر برمی‌گردد: زنده ← ویدئو ← تصویر ← شخصیت آماده
+  const fallback = idleVideo ? "video" : image ? "image" : "builtin";
   const style =
-    a.style === "video" && idleVideo ? "video" : (a.style === "image" || a.style === "video") && image ? "image" : "builtin";
+    a.style === "live"
+      ? opts.liveEngine
+        ? "live"
+        : fallback
+      : a.style === "video" && idleVideo
+        ? "video"
+        : (a.style === "image" || a.style === "video") && image
+          ? "image"
+          : "builtin";
   return {
     enabled: a.enabled,
     style,

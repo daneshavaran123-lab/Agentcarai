@@ -7,7 +7,7 @@ import { encodeWav16k } from "@/lib/wav";
 
 type Msg = { role: "user" | "assistant" | "note"; text: string };
 type Phase = "idle" | "connecting" | "listening" | "recording" | "thinking" | "speaking" | "ended";
-type Config = { shopName: string; stt: boolean; tts: boolean; demo: boolean; avatar?: AvatarView };
+type Config = { shopName: string; stt: boolean; tts: boolean; demo: boolean; avatar?: AvatarView; liveIce?: RTCIceServer[] };
 type AudioPayload = { mime: string; base64: string } | null;
 
 // تنظیمات تشخیص صدا (VAD)
@@ -21,6 +21,56 @@ const PREROLL_FRAMES = 15;
 // وقتی صدای منشی پخش نمی‌شود (بدون متن به گفتار)، حرکت لب برای هر حرف چند میلی‌ثانیه شبیه‌سازی می‌شود
 const SIM_MS_PER_CHAR = 55;
 const SIM_MAX_MS = 12000;
+
+// آواتار زنده (موتور GPU)
+const LIVE_CONNECT_MS = 10000; // بیشتر از این طول بکشد، تماس با آواتار معمولی ادامه می‌یابد
+const LIVE_POLL_MS = 400; // پرسیدن «هنوز حرف می‌زند؟»
+const LIVE_START_MS = 10000; // اگر تا این مدت شروع به گفتن نکرد، دوباره گوش بده
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function iceGathered(pc: RTCPeerConnection, ms: number): Promise<void> {
+  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      pc.removeEventListener("icegatheringstatechange", check);
+      clearTimeout(timer);
+      resolve();
+    };
+    const check = () => pc.iceGatheringState === "complete" && done();
+    const timer = setTimeout(done, ms);
+    pc.addEventListener("icegatheringstatechange", check);
+  });
+}
+
+function connected(pc: RTCPeerConnection, ms: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const finish = (err?: Error) => {
+      pc.removeEventListener("connectionstatechange", check);
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve();
+    };
+    const check = () => {
+      if (pc.connectionState === "connected") finish();
+      else if (pc.connectionState === "failed" || pc.connectionState === "closed") finish(new Error(pc.connectionState));
+    };
+    const timer = setTimeout(() => finish(new Error("timeout")), ms);
+    pc.addEventListener("connectionstatechange", check);
+    check();
+  });
+}
+
+type LivePrep = { pc: RTCPeerConnection; stream: MediaStream };
+
+async function avatarApi(callId: string, action: string, extra: Record<string, unknown> = {}): Promise<Response> {
+  return fetch("/api/call/avatar", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ callId, action, ...extra }),
+    keepalive: action === "drop" || action === "interrupt",
+  });
+}
 
 const PHASE_TEXT: Record<Phase, string> = {
   idle: "تماس صوتی یا گفت‌وگوی متنی را انتخاب کنید",
@@ -166,6 +216,8 @@ export function CallClient({
   /** راهنمای میکروفون: داخل برنامه‌ها (باز کردن در مرورگر) یا اجازه‌ی رد‌شده */
   const [micHelp, setMicHelp] = useState<null | "inapp" | "denied">(null);
   const [copied, setCopied] = useState(false);
+  /** ویدئو و صدای موتور آواتار زنده (وقتی وصل است) */
+  const [liveStream, setLiveStream] = useState<MediaStream | null>(null);
 
   const phaseRef = useRef<Phase>("idle");
   const callIdRef = useRef<string | null>(null);
@@ -181,6 +233,10 @@ export function CallClient({
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const modeRef = useRef<Mode>("voice");
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+  const liveRef = useRef(false);
+  /** هر گفتن آواتار زنده یک شماره دارد؛ قطع صحبت یا پاسخ تازه، پیگیری قبلی را بی‌اثر می‌کند */
+  const liveTalkRef = useRef(0);
 
   const go = useCallback((p: Phase) => {
     phaseRef.current = p;
@@ -269,10 +325,31 @@ export function CallClient({
     sourceRef.current = null;
     analyserRef.current = null;
     stopSimTalk();
+    // آواتار زنده وسط حرف: موتور هم ساکت شود
+    if (liveRef.current && phaseRef.current === "speaking" && callIdRef.current) {
+      liveTalkRef.current++;
+      void avatarApi(callIdRef.current, "interrupt").catch(() => {});
+    }
   }, [stopSimTalk]);
+
+  /** بستن اتصال آواتار زنده؛ report=true یعنی به سرور هم بگو تا بقیه‌ی تماس صدای معمولی بگیرد */
+  const dropLive = useCallback((report: boolean) => {
+    liveTalkRef.current++;
+    const pc = pcRef.current;
+    pcRef.current = null;
+    if (pc) {
+      pc.onconnectionstatechange = null;
+      pc.close();
+    }
+    const wasLive = liveRef.current;
+    liveRef.current = false;
+    setLiveStream(null);
+    if (report && callIdRef.current && (wasLive || pc)) void avatarApi(callIdRef.current, "drop").catch(() => {});
+  }, []);
 
   const releaseAudio = () => {
     stopPlayback();
+    dropLive(false);
     nodeRef.current?.disconnect();
     nodeRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -350,6 +427,103 @@ export function CallClient({
     [finishCall, go, simulateTalk],
   );
 
+  /** آواتار زنده دارد حرف می‌زند: تا موتور بگوید تمام شد، بعد دوباره گوش بده */
+  const followLive = useCallback(
+    async (text: string, endAfter: boolean) => {
+      const callId = callIdRef.current;
+      if (!callId) return;
+      const token = ++liveTalkRef.current;
+      go("speaking");
+      const t0 = performance.now();
+      const maxMs = Math.min(120_000, 12_000 + text.length * 150);
+      let started = false;
+      let quiet = 0;
+      while (true) {
+        await sleep(LIVE_POLL_MS);
+        if (liveTalkRef.current !== token || phaseRef.current !== "speaking") return; // قطع شد یا پاسخ تازه آمد
+        const speaking = await avatarApi(callId, "status")
+          .then((r) => (r.ok ? (r.json() as Promise<{ speaking?: boolean }>) : { speaking: false }))
+          .then((d) => Boolean(d.speaking))
+          .catch(() => false);
+        if (liveTalkRef.current !== token) return;
+        if (speaking) {
+          started = true;
+          quiet = 0;
+        } else if (started) {
+          if (++quiet >= 2) break;
+        } else if (performance.now() - t0 > LIVE_START_MS) break;
+        if (performance.now() - t0 > maxMs) break;
+      }
+      if (endAfter) {
+        await finishCall();
+        return;
+      }
+      if (phaseRef.current === "speaking") {
+        resetVad();
+        go("listening");
+      }
+    },
+    [finishCall, go],
+  );
+
+  /**
+   * آماده کردن اتصال آواتار زنده (ساخت offer و جمع کردن مسیرهای شبکه)؛ هم‌زمان با شروع تماس اجرا می‌شود
+   * تا خوش‌آمد زودتر گفته شود. null = مرورگر WebRTC ندارد یا نشد.
+   */
+  const prepareLive = useCallback(async (): Promise<LivePrep | null> => {
+    if (typeof RTCPeerConnection === "undefined") return null;
+    const pc = new RTCPeerConnection({ iceServers: config?.liveIce ?? [] });
+    pcRef.current = pc;
+    const stream = new MediaStream();
+    pc.ontrack = (e) => {
+      if (!stream.getTracks().includes(e.track)) stream.addTrack(e.track);
+    };
+    pc.addTransceiver("video", { direction: "recvonly" });
+    pc.addTransceiver("audio", { direction: "recvonly" });
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      // موتور trickle ندارد: همه‌ی candidateها باید در همان SDP باشند
+      await iceGathered(pc, 2500);
+      if (!pc.localDescription) throw new Error("no local description");
+      return { pc, stream };
+    } catch (e) {
+      console.warn("live avatar unavailable", e);
+      if (pcRef.current === pc) dropLive(false);
+      return null;
+    }
+  }, [config?.liveIce, dropLive]);
+
+  /** اتصال به موتور آواتار زنده؛ false = نشد و تماس با آواتار معمولی ادامه می‌یابد */
+  const connectLive = useCallback(
+    async (callId: string, prep: LivePrep | null): Promise<boolean> => {
+      if (!prep || pcRef.current !== prep.pc) return false;
+      const { pc, stream } = prep;
+      try {
+        const local = pc.localDescription;
+        if (!local) throw new Error("no local description");
+        const res = await avatarApi(callId, "offer", { sdp: local.sdp, type: local.type });
+        if (!res.ok) throw new Error(`offer ${res.status}`);
+        const answer = (await res.json()) as RTCSessionDescriptionInit;
+        if (pcRef.current !== pc) return false;
+        await pc.setRemoteDescription(answer);
+        await connected(pc, LIVE_CONNECT_MS);
+        if (pcRef.current !== pc) return false;
+        liveRef.current = true;
+        setLiveStream(stream);
+        // اگر وسط تماس قطع شد، بقیه‌ی تماس با صدای معمولی
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === "failed" || pc.connectionState === "closed") dropLive(true);
+        };
+        return true;
+      } catch (e) {
+        console.warn("live avatar unavailable", e);
+        if (pcRef.current === pc) dropLive(true);
+        return false;
+      }
+    },
+    [dropLive],
+  );
+
   const sendTurn = useCallback(
     async (body: FormData | { text: string }) => {
       const callId = callIdRef.current;
@@ -360,15 +534,23 @@ export function CallClient({
         if (body instanceof FormData) {
           body.set("callId", callId);
           body.set("withAudio", String(Boolean(config?.tts) && modeRef.current === "voice"));
+          if (liveRef.current) body.set("live", "true");
           res = await fetch("/api/call/turn", { method: "POST", body });
         } else {
           res = await fetch("/api/call/turn", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ callId, text: body.text, withAudio: Boolean(config?.tts) && modeRef.current === "voice" }),
+            body: JSON.stringify({ callId, text: body.text, withAudio: Boolean(config?.tts) && modeRef.current === "voice", live: liveRef.current }),
           });
         }
-        const data = (await res.json()) as { userText?: string; reply?: string; endCall?: boolean; audio?: AudioPayload; error?: string };
+        const data = (await res.json()) as {
+          userText?: string;
+          reply?: string;
+          endCall?: boolean;
+          audio?: AudioPayload;
+          live?: boolean;
+          error?: string;
+        };
         if (!res.ok) {
           add({ role: "note", text: data.error ?? "خطا در ارتباط" });
           go("listening");
@@ -376,13 +558,14 @@ export function CallClient({
         }
         if (body instanceof FormData && data.userText) add({ role: "user", text: data.userText });
         if (data.reply) add({ role: "assistant", text: data.reply });
-        await play(data.audio ?? null, Boolean(data.endCall), data.reply ?? "");
+        if (data.live) await followLive(data.reply ?? "", Boolean(data.endCall));
+        else await play(data.audio ?? null, Boolean(data.endCall), data.reply ?? "");
       } catch {
         add({ role: "note", text: "ارتباط با سرور قطع شد." });
         go("listening");
       }
     },
-    [config?.tts, go, play],
+    [config?.tts, followLive, go, play],
   );
 
   /** پردازش هر بسته‌ی صدای میکروفون: تشخیص شروع و پایان حرف */
@@ -502,6 +685,9 @@ export function CallClient({
       }
     }
 
+    // آواتار زنده: اتصال هم‌زمان با شروع تماس آماده می‌شود
+    const wantLive = m === "voice" && config.avatar?.enabled && config.avatar.style === "live";
+    const livePrep = wantLive ? prepareLive() : Promise.resolve(null);
     try {
       const res = await fetch("/api/call/start", {
         method: "POST",
@@ -514,6 +700,16 @@ export function CallClient({
       add({ role: "assistant", text: data.greeting ?? "" });
       resetVad();
       go("thinking");
+      // آواتار زنده: اول وصل شو، بعد خوش‌آمد را با چهره بگو؛ اگر نشد همان صدای معمولی
+      if (wantLive && (await connectLive(data.callId, await livePrep))) {
+        const said = await avatarApi(data.callId, "say").then((r) => r.ok).catch(() => false);
+        if (said) {
+          await followLive(data.greeting ?? "", false);
+          return;
+        }
+        dropLive(true);
+      }
+      if (phaseRef.current === "ended") return;
       await play(data.audio ?? null, false, data.greeting ?? "");
       if (m === "chat") inputRef.current?.focus();
     } catch (e) {
@@ -545,7 +741,7 @@ export function CallClient({
   const showAvatar = Boolean(avatar?.enabled);
   const assistantName = avatar?.name || "دستیار هوشمند";
   // آواتار ویدئویی قاب عمودی دارد و بزرگ‌تر نشان داده می‌شود تا چهره دیده شود
-  const videoAvatar = avatar?.style === "video";
+  const videoAvatar = avatar?.style === "video" || avatar?.style === "live";
   const avatarSize = chat && inCall ? (videoAvatar ? 112 : 88) : embed ? (videoAvatar ? 128 : 112) : videoAvatar ? 200 : 168;
   const ringColor =
     phase === "recording" ? "bg-red-500" : phase === "speaking" ? "bg-brand-600" : phase === "thinking" ? "bg-amber-500" : inCall ? "bg-emerald-500" : "bg-emerald-600";
@@ -573,7 +769,14 @@ export function CallClient({
       <div className={`card flex shrink-0 flex-col items-center ${embed ? "gap-2 !py-3" : "gap-3 !py-5"}`}>
         {showAvatar && avatar ? (
           <>
-            <Avatar view={avatar} state={toAvatarState(phase, simTalking)} getLevel={mouthLevel} userLevel={level} size={avatarSize} />
+            <Avatar
+              view={avatar}
+              state={toAvatarState(phase, simTalking)}
+              getLevel={mouthLevel}
+              userLevel={level}
+              size={avatarSize}
+              liveStream={liveStream}
+            />
             <div className="text-center leading-6">
               <div className="font-bold">{assistantName}</div>
               {embed && <div className="text-xs text-gray-500">{config?.shopName}</div>}

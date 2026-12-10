@@ -447,6 +447,13 @@ ALTER TABLE sales_test_runs ADD COLUMN IF NOT EXISTS batch_size int NOT NULL DEF
 CREATE INDEX IF NOT EXISTS sales_test_runs_batch_idx ON sales_test_runs (batch) WHERE batch IS NOT NULL;
 `,
   },
+  {
+    id: "0009_live_avatar",
+    sql: String.raw`
+-- جلسه‌ی موتور آواتار زنده (سرور GPU) برای هر تماس؛ خالی = تماس بدون آواتار زنده
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS avatar_session text;
+`,
+  },
 ];
 
 // مشخصات نمونه برای نمایش (همراه خودروهای نمونه)؛ تقریبی است و باید با اطلاعات نمایشگاه جایگزین شود

@@ -376,7 +376,7 @@ export async function endCall(callId: string): Promise<boolean> {
 /** فقط وضعیت را «پایان‌یافته» می‌کند (سریع)؛ false یعنی قبلاً بسته شده بود */
 export async function markCallEnded(callId: string): Promise<boolean> {
   const ended = await q1<{ id: string }>(
-    `UPDATE calls SET status = 'ended', ended_at = now(),
+    `UPDATE calls SET status = 'ended', ended_at = now(), avatar_session = NULL,
             duration_sec = GREATEST(0, EXTRACT(EPOCH FROM (now() - started_at))::int)
       WHERE id = $1 AND status = 'active' RETURNING id`,
     [callId],

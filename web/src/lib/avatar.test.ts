@@ -67,3 +67,15 @@ test("حالت ویدئو بدون فایل به تصویر یا شخصیت آم
   assert.equal(v.style, "image");
   assert.equal(v.idleVideo, null);
 });
+
+test("چهره‌ی زنده فقط وقتی موتور تنظیم شده؛ وگرنه کلیپ، تصویر یا شخصیت آماده", () => {
+  const a = (over: Partial<AvatarSettings>, liveEngine?: boolean) => toAvatarView({ ...DEFAULT_AVATAR, ...over }, { liveEngine });
+  assert.equal(a({ style: "live" }, true).style, "live");
+  assert.equal(a({ style: "live", idleVideoId: 7, imageId: 3 }, false).style, "video");
+  assert.equal(a({ style: "live", imageId: 3 }).style, "image");
+  assert.equal(a({ style: "live" }).style, "builtin");
+  // کلیپ‌ها برای نمایش تا وصل شدن در دسترس می‌مانند
+  assert.equal(a({ style: "live", idleVideoId: 7 }, true).idleVideo, "/api/avatar/7");
+  // موتور فقط وقتی مهم است که حالت زنده انتخاب شده باشد
+  assert.equal(a({ style: "video", idleVideoId: 7 }, true).style, "video");
+});

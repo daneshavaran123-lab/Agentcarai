@@ -167,7 +167,7 @@ export async function saveSettings(_prev: { message: string }, formData: FormDat
   const avatar: AvatarSettings = {
     ...current,
     enabled: get("avatarEnabled") === "on",
-    style: get("avatarStyle") === "video" ? "video" : get("avatarStyle") === "image" ? "image" : "builtin",
+    style: (["live", "video", "image"] as const).find((v) => v === get("avatarStyle")) ?? "builtin",
     name: get("avatarName").slice(0, 30),
     character: get("avatarCharacter") === "male" ? "male" : "female",
     color: /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : current.color,

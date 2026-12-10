@@ -52,7 +52,8 @@ export const DEFAULT_AGENT: AgentSettings = {
 /** آواتار دستیار در صفحه‌ی تماس و ابزارک سایت */
 export type AvatarSettings = {
   enabled: boolean;
-  style: "builtin" | "image" | "video"; // builtin = شخصیت متحرک آماده · image = تصویر دلخواه · video = ویدئوی واقعی
+  // builtin = شخصیت متحرک آماده · image = تصویر دلخواه · video = ویدئوی واقعی · live = چهره‌ی زنده با لب هم‌گام (سرور GPU)
+  style: "builtin" | "image" | "video" | "live";
   name: string; // نام دستیار، مثلاً «سارا»؛ خالی = «دستیار هوشمند»
   character: "female" | "male";
   color: string; // رنگ لباس/تم

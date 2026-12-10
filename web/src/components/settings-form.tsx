@@ -2,7 +2,7 @@
 
 import { startTransition, useActionState } from "react";
 import { saveSettings } from "@/app/admin/actions";
-import { AvatarSettingsSection } from "@/components/avatar-settings";
+import { AvatarSettingsSection, type LiveEngineInfo } from "@/components/avatar-settings";
 import type { AgentSettings, AvatarSettings, ShopSettings } from "@/lib/settings";
 
 const DAYS: [keyof ShopSettings["hours"], string][] = [
@@ -30,11 +30,13 @@ export function SettingsForm({
   agent,
   avatar,
   origin,
+  liveEngine,
 }: {
   shop: ShopSettings;
   agent: AgentSettings;
   avatar: AvatarSettings;
   origin: string;
+  liveEngine: LiveEngineInfo;
 }) {
   const [state, action, pending] = useActionState(saveSettings, { message: "" });
   return (
@@ -116,7 +118,7 @@ export function SettingsForm({
         </Field>
       </section>
 
-      <AvatarSettingsSection avatar={avatar} origin={origin} />
+      <AvatarSettingsSection avatar={avatar} origin={origin} liveEngine={liveEngine} />
 
       <div className="sticky bottom-0 -mx-1 flex items-center gap-3 bg-[#f6f7fb]/90 px-1 py-3 backdrop-blur">
         <button className="btn-primary" disabled={pending}>{pending ? "در حال ذخیره…" : "ذخیره‌ی تنظیمات"}</button>

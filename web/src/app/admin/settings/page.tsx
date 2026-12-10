@@ -3,12 +3,16 @@ import { SettingsForm } from "@/components/settings-form";
 import { requireAdmin } from "@/lib/auth";
 import { publicOrigin } from "@/lib/origin";
 import { aiStatus } from "@/lib/ai-services";
+import { engineConfigured, engineTtsKey } from "@/lib/live-avatar/engine";
 import { getAgentSettings, getAvatar, getShop } from "@/lib/settings";
 
 export default async function SettingsPage() {
   await requireAdmin();
   const [shop, agent, avatar, origin, ai] = await Promise.all([getShop(), getAgentSettings(), getAvatar(), publicOrigin(), aiStatus()]);
   const n8n = Boolean(process.env.N8N_WEBHOOK_BASE_URL);
+  const ttsKey = engineTtsKey();
+  // نشانی صدای فارسی برای تنظیم موتور آواتار زنده (فقط مدیر می‌بیند)
+  const liveEngine = { configured: engineConfigured(), ttsUrl: ttsKey ? `${origin}/api/avatar-engine/${ttsKey}` : null };
   return (
     <div className="space-y-6">
       <PageHeader title="تنظیمات" description="اطلاعاتی که دستیار هوشمند به مشتری می‌گوید" />
@@ -23,7 +27,7 @@ export default async function SettingsPage() {
           برای تعریف، آزمایش و عوض کردن سرویس‌ها: <a className="text-brand-600" href="/admin/ai">سرویس‌های هوش مصنوعی</a> (یا متغیرهای سرور؛ راهنما در docs/providers.md)
         </p>
       </Section>
-      <SettingsForm shop={shop} agent={agent} avatar={avatar} origin={origin} />
+      <SettingsForm shop={shop} agent={agent} avatar={avatar} origin={origin} liveEngine={liveEngine} />
     </div>
   );
 }

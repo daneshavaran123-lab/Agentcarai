@@ -57,6 +57,8 @@
 
 راهنمای قدم‌به‌قدم: [docs/liara.md](docs/liara.md) — شبکه‌ی خصوصی، PostgreSQL، برنامه‌ی Next.js (`cd web && liara deploy`)، دامنه، n8n.
 
+بدون کامپیوتر: کلید لیارا را با نام `LIARA_API_TOKEN` در Secrets مخزن بگذارید و در گیت‌هاب ← Actions ← **Deploy to Liara** را اجرا کنید ([جزئیات](docs/liara.md#استقرار-از-گیت‌هاب-بدون-کامپیوتر)).
+
 ## راه‌اندازی روی سرور شخصی (داکر)
 
 نیازمندی: سرور لینوکس با Docker و Docker Compose.

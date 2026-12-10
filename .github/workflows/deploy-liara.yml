@@ -1,0 +1,69 @@
+# استقرار روی لیارا از خود گیت‌هاب (بدون کامپیوتر)
+# فقط با دکمه‌ی «Run workflow» اجرا می‌شود، نه با هر push، تا هزینه و زمان انتشار دست شما باشد.
+# پیش‌نیاز: برنامه و پایگاه داده در کنسول لیارا ساخته شده باشد و کلید API لیارا
+# با نام LIARA_API_TOKEN در Settings ← Secrets and variables ← Actions گذاشته شده باشد.
+# راهنما: docs/liara.md بخش «استقرار از گیت‌هاب»
+
+name: Deploy to Liara
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "نام برنامه در لیارا"
+        required: true
+        default: davoudi-ai
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-liara
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Check the Liara key
+        env:
+          LIARA_API_TOKEN: ${{ secrets.LIARA_API_TOKEN }}
+        run: |
+          if [ -z "$LIARA_API_TOKEN" ]; then
+            echo "::error::LIARA_API_TOKEN is not set (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+
+      - name: Deploy
+        env:
+          LIARA_API_TOKEN: ${{ secrets.LIARA_API_TOKEN }}
+          APP: ${{ inputs.app }}
+        run: |
+          npx --yes @liara/cli@9 deploy \
+            --app "$APP" \
+            --api-token "$LIARA_API_TOKEN" \
+            --platform next \
+            --port 3000 \
+            --no-app-logs \
+            --message "GitHub ${GITHUB_SHA::7}"

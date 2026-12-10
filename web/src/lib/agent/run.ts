@@ -4,7 +4,7 @@ import { q, q1 } from "../db";
 import { cleanForSpeech, normalizePhone, toFaDigits } from "../persian";
 import { jalaliDate, tehranParts } from "../calendar";
 import { APPT_KIND, INTEREST, OUTCOME } from "../labels";
-import { getAgentSettings, getShop } from "../settings";
+import { getAgentSettings, getAvatar, getShop, renderGreeting } from "../settings";
 import { getLlm, type ChatMessage } from "../providers/llm";
 import { notifyN8n } from "../n8n";
 import { buildSystemPrompt, SUMMARY_PROMPT } from "./prompt";
@@ -50,8 +50,8 @@ export async function startCall(opts: { channel: "web" | "phone"; callerNumber?:
   );
   if (!call) throw new Error("ایجاد تماس ناموفق بود");
 
-  const [agent, shop] = await Promise.all([getAgentSettings(), getShop()]);
-  const greeting = agent.greeting.replace(/\{shop\}/g, shop.name);
+  const [agent, shop, avatar] = await Promise.all([getAgentSettings(), getShop(), getAvatar()]);
+  const greeting = renderGreeting(agent.greeting, shop, avatar);
   await q("INSERT INTO call_messages (call_id, role, content) VALUES ($1, 'assistant', $2)", [call.id, greeting]);
   return { callId: call.id, greeting };
 }

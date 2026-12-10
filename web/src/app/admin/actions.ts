@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
 import { q } from "@/lib/db";
-import { setSetting, type AgentSettings, type ShopSettings } from "@/lib/settings";
+import { DEFAULT_AGENT, getAvatar, setSetting, type AgentSettings, type AvatarSettings, type ShopSettings } from "@/lib/settings";
 import { WEEKDAY_KEYS } from "@/lib/calendar";
 import { normalizePhone, toEnDigits } from "@/lib/persian";
 
@@ -54,6 +54,7 @@ export async function saveSettings(_prev: { message: string }, formData: FormDat
   ) as ShopSettings["hours"];
   const shop: ShopSettings = {
     name: get("name") || "نمایشگاه خودرو",
+    city: get("city"),
     address: get("address"),
     phone: get("phone"),
     salesPhone: phoneOrEmpty("salesPhone"),
@@ -66,11 +67,23 @@ export async function saveSettings(_prev: { message: string }, formData: FormDat
     extraInfo: get("extraInfo"),
   };
   const agent: AgentSettings = {
-    greeting: get("greeting") || "سلام، وقتتون بخیر. دستیار هوشمند {shop} هستم. چطور می‌تونم کمکتون کنم؟",
+    greeting: get("greeting") || DEFAULT_AGENT.greeting,
     extraInstructions: get("extraInstructions"),
+  };
+  // تصویرهای آواتار جدا (API بارگذاری) ذخیره می‌شوند و اینجا دست نمی‌خورند
+  const current = await getAvatar();
+  const color = get("avatarColor");
+  const avatar: AvatarSettings = {
+    ...current,
+    enabled: get("avatarEnabled") === "on",
+    style: get("avatarStyle") === "image" ? "image" : "builtin",
+    name: get("avatarName").slice(0, 30),
+    character: get("avatarCharacter") === "male" ? "male" : "female",
+    color: /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : current.color,
   };
   await setSetting("shop", shop);
   await setSetting("agent", agent);
+  await setSetting("avatar", avatar);
   revalidatePath("/admin/settings");
   return { message: "تنظیمات ذخیره شد." };
 }

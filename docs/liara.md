@@ -1,0 +1,164 @@
+# راه‌اندازی روی لیارا (نمایشگاه خودرو داوودی، مشهد)
+
+سه سرویس در لیارا، همه در یک **شبکه‌ی خصوصی**:
+
+| سرویس | نوع در لیارا | دامنه (نمونه) |
+|---|---|---|
+| برنامه (صفحه‌ی تماس، پنل، API) | برنامه‌ی Next.js | `ai.davoudi.ir` |
+| پایگاه داده | PostgreSQL | فقط شبکه‌ی خصوصی |
+| پیامک‌ها، یادآوری‌ها، گزارش روزانه | برنامه‌ی آماده‌ی n8n | `n8n.davoudi.ir` |
+
+> **دامنه‌ی اختصاصی لازم است.** طبق کد خط فرمان لیارا (`@liara/cli` نسخه‌ی 9.7)، برنامه‌هایی که اولین بار بعد از ۲۴ مرداد ۱۴۰۵ (2026-08-15) مستقر شده‌اند، زیردامنه‌ی پیش‌فرض `liara.run` را یک هفته بعد از استقرار از دست می‌دهند. یک دامنه (مثلاً `davoudi.ir`) آماده کنید و برای برنامه و n8n دو زیردامنه بسازید.
+
+## ۰. پیش‌نیازها
+
+```bash
+npm install -g @liara/cli
+liara login
+```
+
+رشته‌های تصادفی لازم را بسازید و جایی امن نگه دارید (هر کدام جدا):
+
+```bash
+openssl rand -hex 32   # SESSION_SECRET
+openssl rand -hex 24   # N8N_WEBHOOK_SECRET
+```
+
+## ۱. شبکه‌ی خصوصی
+
+```bash
+liara network create --name davoudi-net
+```
+
+(یا از کنسول لیارا ← شبکه‌ها)
+
+## ۲. پایگاه داده‌ی PostgreSQL
+
+کنسول ← پایگاه داده ← ایجاد: **PostgreSQL** (نسخه‌ی ۱۶ یا جدیدتر)، شبکه‌ی `davoudi-net`، دسترسی عمومی خاموش.
+یا با خط فرمان (نوع، نسخه و پلن را می‌پرسد):
+
+```bash
+liara db create --name davoudi-db --network davoudi-net
+```
+
+در صفحه‌ی پایگاه داده، بخش اطلاعات اتصال، **آدرس شبکه‌ی خصوصی** (URI) را کپی کنید؛ شکلش چیزی شبیه این است:
+`postgresql://root:<رمز>@<شناسه‌ی پایگاه داده>:5432/postgres`
+
+جدول‌ها را لازم نیست بسازید: برنامه در اولین اجرا خودش می‌سازد و با هر نسخه‌ی جدید به‌روز می‌کند.
+
+## ۳. برنامه‌ی Next.js
+
+کنسول ← برنامه‌ها ← ایجاد: پلتفرم **Next.js**، شناسه مثلاً `davoudi-ai`، شبکه‌ی `davoudi-net`. یا:
+
+```bash
+liara app create --app davoudi-ai --platform next --network davoudi-net
+```
+
+اگر شناسه‌ی دیگری انتخاب کردید، آن را در `web/liara.json` (کلید `app`) هم عوض کنید.
+
+### متغیرهای محیطی
+
+```bash
+liara env set --app davoudi-ai \
+  "DATABASE_URL=postgresql://root:<رمز>@<شناسه‌ی پایگاه داده>:5432/postgres" \
+  "ADMIN_PASSWORD=<رمز ورود پنل>" \
+  "SESSION_SECRET=<رشته‌ی تصادفی>" \
+  "COOKIE_SECURE=true" \
+  "TZ=Asia/Tehran" \
+  "SEED_SAMPLE_CARS=false" \
+  "N8N_WEBHOOK_SECRET=<رشته‌ی تصادفی>" \
+  "N8N_WEBHOOK_BASE_URL=https://n8n.davoudi.ir/webhook"
+```
+
+بعداً سرویس‌های هوش مصنوعی را هم همین‌طور اضافه کنید (`LLM_*`، `STT_*`، `TTS_*`؛ راهنما: [providers.md](providers.md)). تا وقتی `LLM_PROVIDER` تنظیم نشده، منشی در حالت نمایشی کار می‌کند.
+
+| متغیر | توضیح |
+|---|---|
+| `SEED_SAMPLE_CARS` | `true` فقط برای نمایش: اگر جدول خودروها خالی باشد ۱۲ خودروی نمونه اضافه می‌شود |
+| `EMBED_ALLOWED_ORIGINS` | سایت‌هایی که می‌توانند ابزارک را نشان دهند، مثلاً `https://davoudi.ir https://www.davoudi.ir` (خالی = همه) |
+| `PUBLIC_APP_URL` | اگر کد ابزارک در پنل دامنه‌ی اشتباه نشان داد: `https://ai.davoudi.ir` |
+| `INTERNAL_API_TOKEN` | فقط برای وصل کردن خط تلفن ([telephony.md](telephony.md)) |
+| `DB_AUTO_MIGRATE` | `false` = ساخت/به‌روزرسانی خودکار جدول‌ها خاموش |
+
+### استقرار
+
+```bash
+cd web
+liara deploy
+```
+
+`liara.json` پلتفرم Next.js با Node 22 و آینه‌ی npm لیارا را تنظیم کرده است. خروجی برنامه `standalone` است (همان چیزی که لیارا برای Next.js می‌خواهد).
+
+## ۴. دامنه و HTTPS
+
+کنسول ← برنامه‌ی `davoudi-ai` ← **دامنه‌ها** ← افزودن `ai.davoudi.ir`. رکوردی را که لیارا نشان می‌دهد در DNS دامنه ثبت کنید و گواهی SSL رایگان را فعال کنید.
+
+**میکروفون فقط روی HTTPS کار می‌کند**؛ تا SSL فعال نشده، تماس صوتی نمی‌شود (تماس متنی کار می‌کند).
+
+## ۵. اولین ورود
+
+1. `https://ai.davoudi.ir/admin` ← رمز `ADMIN_PASSWORD`
+2. **تنظیمات**: آدرس دقیق، تلفن، ساعت کاری، موبایل فروشنده و مدیر، شرایط اقساط و معاوضه
+3. **تنظیمات ← آواتار**: نام دستیار (مثلاً «سارا»)، شخصیت آماده یا تصویر اختصاصی، رنگ ([avatar.md](avatar.md))
+4. **موجودی خودرو**: فایل نمونه‌ی اکسل را بگیرید، پر کنید و بارگذاری کنید
+5. «📞 تست تماس» در منوی پنل
+
+## ۶. n8n (پیامک‌ها)
+
+1. کنسول ← **برنامه‌های آماده** ← n8n، در شبکه‌ی `davoudi-net`
+2. دامنه‌ی `n8n.davoudi.ir` را مثل مرحله‌ی ۴ اضافه کنید و SSL را فعال کنید
+3. متغیرهای محیطی برنامه‌ی n8n (شناسه‌ی آن را جای `<n8n-app>` بگذارید):
+
+   ```bash
+   liara env set --app <n8n-app> \
+     "N8N_BLOCK_ENV_ACCESS_IN_NODE=false" \
+     "GENERIC_TIMEZONE=Asia/Tehran" \
+     "TZ=Asia/Tehran" \
+     "APP_URL=https://ai.davoudi.ir" \
+     "N8N_WEBHOOK_SECRET=<همان رشته‌ی برنامه>" \
+     "KAVENEGAR_API_KEY=<کلید کاوه‌نگار>" \
+     "KAVENEGAR_SENDER=<شماره‌ی خط ارسال>"
+   ```
+
+   - `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` لازم است: ورکفلوها کلیدها را از متغیرهای محیطی می‌خوانند
+   - اگر نشانی وبهوک‌ها در n8n با دامنه‌ی شما نبود، `WEBHOOK_URL=https://n8n.davoudi.ir/` را هم اضافه کنید
+   - تا `KAVENEGAR_API_KEY` خالی است، پیامکی ارسال نمی‌شود و فقط با وضعیت «ارسال نشد» در پنل ← پیامک‌ها ثبت می‌شود
+4. در n8n حساب مدیر بسازید، چهار فایل `n8n/workflows/*.json` را با **Import from File** وارد کنید و هر کدام را **Publish** کنید (در نسخه‌های قدیمی‌تر n8n: **Active**)
+5. یک تماس آزمایشی بگیرید و تمام کنید؛ در n8n ← Executions باید اجرای «پیامک بعد از تماس» دیده شود و در پنل ← پیامک‌ها هم ثبت شود
+
+n8n به پایگاه داده وصل نمی‌شود؛ همه‌چیز را از API برنامه (`APP_URL`) با رمز `N8N_WEBHOOK_SECRET` می‌گیرد. جزئیات: [n8n.md](n8n.md).
+
+## ۷. ابزارک روی سایت نمایشگاه
+
+کد آماده در پنل ← تنظیمات ← «افزودن دستیار به سایت نمایشگاه»:
+
+```html
+<script src="https://ai.davoudi.ir/widget.js" defer></script>
+```
+
+## به‌روزرسانی و نگهداری
+
+- نسخه‌ی جدید: دوباره `cd web && liara deploy`؛ تغییرات پایگاه داده خودکار اعمال می‌شود (`[db] migration ... applied` در لاگ)
+- لاگ‌ها: `liara logs --app davoudi-ai` (یا کنسول ← لاگ‌ها)
+- پشتیبان پایگاه داده: کنسول ← پایگاه داده ← پشتیبان‌گیری
+
+## اشکال‌یابی
+
+| مشکل | راه‌حل |
+|---|---|
+| خطای ساخت «Could not modify config file» | خروجی `standalone` در `next.config.ts` تنظیم شده؛ اگر باز هم خطا داد در `liara.json` کلید `"modifyConfig": false` را زیر `next` اضافه کنید |
+| نصب بسته‌ها کند است یا خطا می‌دهد | `"mirror": true` در `liara.json` هست؛ دوباره `liara deploy` کنید |
+| `ECONNREFUSED` یا `ENOTFOUND` در لاگ برای پایگاه داده | برنامه و پایگاه داده باید در یک شبکه باشند و `DATABASE_URL` آدرس **شبکه‌ی خصوصی** باشد |
+| دکمه‌ی تماس صدا نمی‌گیرد | سایت باید HTTPS باشد و مرورگر اجازه‌ی میکروفون داشته باشد |
+| پیامک‌ها ثبت نمی‌شوند | `N8N_WEBHOOK_SECRET` در برنامه و n8n یکی باشد؛ `APP_URL` در n8n و `N8N_WEBHOOK_BASE_URL` در برنامه درست باشند؛ ورکفلوها Publish شده باشند |
+| زیردامنه‌ی `liara.run` از کار افتاد | دامنه‌ی اختصاصی (مرحله‌ی ۴) |
+
+## منابع
+
+- [استقرار Next.js در لیارا](https://docs.liara.ir/paas/nextjs/getting-started/)
+- [انتخاب نسخه‌ی Node در Next.js](https://docs.liara.ir/paas/nextjs/how-tos/choose-version/)
+- [خطای Could not modify config file](https://docs.liara.ir/paas/nextjs/fix-common-errors/modify-config-file/)
+- [اتصال Next.js به PostgreSQL](https://docs.liara.ir/paas/nextjs/how-tos/connect-to-db/postgresql/)
+- [فایل liara.json](https://docs.liara.ir/paas/liarajson/)
+- [PostgreSQL در لیارا](https://docs.liara.ir/dbaas/postgresql/)
+- [n8n در لیارا](https://docs.liara.ir/one-click-apps/n8n/quick-start/)

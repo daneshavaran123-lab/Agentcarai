@@ -49,6 +49,16 @@ export const SELL_STATUS: Record<string, string> = {
   rejected: "رد شد",
 };
 
+export const SMS_KIND: Record<string, string> = {
+  appointment_confirm: "تأیید وقت",
+  appointment_reminder: "یادآوری وقت",
+  salesperson_alert: "خبر به فروشنده",
+  daily_report: "گزارش روزانه",
+  inventory_match: "رسیدن خودرو",
+};
+
+export const SMS_STATUS: Record<string, string> = { sent: "ارسال شد", failed: "ناموفق", dry_run: "ارسال نشد (پیامک تنظیم نشده)" };
+
 export const CALLBACK_STATUS: Record<string, string> = { open: "باز", done: "انجام‌شده" };
 
 export const TONE: Record<string, string> = {
@@ -74,4 +84,7 @@ export const TONE: Record<string, string> = {
   cancelled: "gray",
   no_show: "red",
   urgent: "red",
+  sent: "green",
+  failed: "red",
+  dry_run: "gray",
 };

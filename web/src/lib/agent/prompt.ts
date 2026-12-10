@@ -3,7 +3,7 @@
 import { q } from "../db";
 import { formatPhone, toFaDigits } from "../persian";
 import { WEEKDAY_FA, WEEKDAY_KEYS, jalaliDate, tehranParts, upcomingDays } from "../calendar";
-import { getAgentSettings, getShop, type ShopSettings } from "../settings";
+import { getAgentSettings, getAvatar, getShop, type ShopSettings } from "../settings";
 import { toolsFor } from "./tools";
 
 function hoursText(shop: ShopSettings): string {
@@ -50,7 +50,7 @@ export type CallInfo = {
 };
 
 export async function buildSystemPrompt(mode: "native" | "json", call: CallInfo): Promise<string> {
-  const [shop, agent, overview] = await Promise.all([getShop(), getAgentSettings(), inventoryOverview()]);
+  const [shop, agent, overview, avatar] = await Promise.all([getShop(), getAgentSettings(), inventoryOverview(), getAvatar()]);
   const now = new Date();
   const nowParts = tehranParts(now);
   const days = upcomingDays(10, now)
@@ -95,7 +95,7 @@ ${toolsAsText(mode)}`
       : `# نحوه‌ی پاسخ
 متن پاسخ را مستقیم و کوتاه بنویس. برای جستجو و ثبت اطلاعات از ابزارها استفاده کن. بعد از خداحافظی ابزار end_call را صدا بزن.`;
 
-  return `تو دستیار هوشمند تلفنی «${shop.name}» هستی؛ یک نمایشگاه خرید و فروش خودرو. با مشتری‌ها به فارسی صحبت می‌کنی.
+  return `تو ${avatar.name ? `«${avatar.name}»، ` : ""}دستیار هوشمند تلفنی «${shop.name}» هستی؛ یک نمایشگاه خرید و فروش خودرو${shop.city ? ` در ${shop.city}` : ""}. با مشتری‌ها به فارسی صحبت می‌کنی.
 
 # لحن و سبک
 - مؤدب، گرم و صمیمی، با فارسی محاوره‌ای محترمانه (مثل «بفرمایید»، «حتماً»، «چشم»). مشتری را «شما» خطاب کن.
@@ -126,6 +126,7 @@ ${toolsAsText(mode)}`
 
 # اطلاعات نمایشگاه
 نام: ${shop.name}
+شهر: ${shop.city || "ثبت نشده"}
 آدرس: ${shop.address || "ثبت نشده"}
 تلفن: ${shop.phone || "ثبت نشده"}
 ساعت کاری: ${hoursText(shop)}

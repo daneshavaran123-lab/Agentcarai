@@ -164,26 +164,34 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO notifications (kind, channel, recipient, message, status, provider_response, call_id)\nVALUES ($1, 'sms', $2, $3, $4, $5::jsonb, NULLIF($6, '')::uuid);",
+        "method": "POST",
+        "url": "={{ ($env.APP_URL || 'http://web:3000') }}/api/n8n/notifications",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $env.N8N_WEBHOOK_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ kind: $('ساخت پیامک').item.json.kind, to: $('ساخت پیامک').item.json.to, message: $('ساخت پیامک').item.json.message, call_id: $('ساخت پیامک').item.json.call_id || null, appointment_id: $('ساخت پیامک').item.json.appointment_id || null, status: $json.error ? 'failed' : ($json.return ? ($json.return.status == 200 ? 'sent' : 'failed') : 'dry_run'), provider_response: ($json.error ? { error: $json.error } : ($json.return ? $json : {})) }) }}",
         "options": {
-          "queryReplacement": "={{ [ $('ساخت پیامک').item.json.kind, $('ساخت پیامک').item.json.to, $('ساخت پیامک').item.json.message, $json.error ? 'failed' : ($json.return ? ($json.return.status == 200 ? 'sent' : 'failed') : 'dry_run'), JSON.stringify($json.error ? { error: $json.error } : ($json.return ? $json : {})), String($('ساخت پیامک').item.json.call_id || '') ] }}"
+          "timeout": 20000
         }
       },
       "id": "e0cc8372-40a1-599a-8976-d65fd5089367",
       "name": "ثبت در گزارش پیامک‌ها",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.6,
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1180,
         0
       ],
-      "credentials": {
-        "postgres": {
-          "id": "CarShopPgCred001",
-          "name": "پایگاه داده نمایشگاه"
-        }
-      }
+      "retryOnFail": true,
+      "maxTries": 3
     }
   ],
   "connections": {

@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Avatar, type AvatarState } from "@/components/avatar/avatar";
+import type { AvatarView } from "@/lib/avatar";
 import { encodeWav16k } from "@/lib/wav";
 
 type Msg = { role: "user" | "assistant" | "note"; text: string };
 type Phase = "idle" | "connecting" | "listening" | "recording" | "thinking" | "speaking" | "ended";
-type Config = { shopName: string; stt: boolean; tts: boolean; demo: boolean };
+type Config = { shopName: string; stt: boolean; tts: boolean; demo: boolean; avatar?: AvatarView };
 type AudioPayload = { mime: string; base64: string } | null;
 
 // تنظیمات تشخیص صدا (VAD)
@@ -15,6 +17,10 @@ const END_SILENCE_MS = 850; // سکوت لازم برای پایان جمله
 const MIN_SPEECH_MS = 350;
 const MAX_UTTERANCE_MS = 15000;
 const PREROLL_FRAMES = 15;
+
+// وقتی صدای منشی پخش نمی‌شود (بدون متن به گفتار)، حرکت لب برای هر حرف چند میلی‌ثانیه شبیه‌سازی می‌شود
+const SIM_MS_PER_CHAR = 55;
+const SIM_MAX_MS = 12000;
 
 const PHASE_TEXT: Record<Phase, string> = {
   idle: "برای شروع تماس دکمه را بزنید",
@@ -26,7 +32,15 @@ const PHASE_TEXT: Record<Phase, string> = {
   ended: "تماس تمام شد",
 };
 
-export function CallClient() {
+function toAvatarState(phase: Phase, simTalking: boolean): AvatarState {
+  if (phase === "speaking" || simTalking) return "speaking";
+  if (phase === "thinking" || phase === "connecting") return "thinking";
+  if (phase === "listening" || phase === "recording") return "listening";
+  return "idle";
+}
+
+export function CallClient({ variant = "page" }: { variant?: "page" | "embed" }) {
+  const embed = variant === "embed";
   const [config, setConfig] = useState<Config | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [messages, setMessages] = useState<Msg[]>([]);
@@ -34,6 +48,7 @@ export function CallClient() {
   const [text, setText] = useState("");
   const [micOk, setMicOk] = useState(true);
   const [bargeIn, setBargeIn] = useState(false);
+  const [simTalking, setSimTalking] = useState(false);
 
   const phaseRef = useRef<Phase>("idle");
   const callIdRef = useRef<string | null>(null);
@@ -41,6 +56,9 @@ export function CallClient() {
   const streamRef = useRef<MediaStream | null>(null);
   const nodeRef = useRef<AudioWorkletNode | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const analyserBuf = useRef<Float32Array<ArrayBuffer> | null>(null);
+  const simRef = useRef({ until: 0, timer: 0 as ReturnType<typeof setTimeout> | 0 });
   const bargeRef = useRef(false);
   const vad = useRef({ noise: 0.005, voiced: 0, silenceMs: 0, speechMs: 0, totalMs: 0, chunks: [] as Float32Array[], preroll: [] as Float32Array[], frame: 0 });
   const listRef = useRef<HTMLDivElement>(null);
@@ -78,18 +96,54 @@ export function CallClient() {
 
   const add = (m: Msg) => setMessages((prev) => [...prev, m]);
 
+  /** باز بودن دهان آواتار (۰ تا ۱): از صدای در حال پخش، یا شبیه‌سازی‌شده */
+  const mouthLevel = useCallback(() => {
+    const an = analyserRef.current;
+    if (an) {
+      if (!analyserBuf.current || analyserBuf.current.length !== an.fftSize) analyserBuf.current = new Float32Array(an.fftSize);
+      an.getFloatTimeDomainData(analyserBuf.current);
+      let sum = 0;
+      for (const x of analyserBuf.current) sum += x * x;
+      const rms = Math.sqrt(sum / analyserBuf.current.length);
+      return Math.min(1, Math.max(0, (rms - 0.012) * 7));
+    }
+    const now = performance.now();
+    if (now < simRef.current.until) {
+      // مکث کوتاه بین «کلمه‌ها»
+      if (Math.sin(now / 260) > 0.75) return 0;
+      return 0.35 + 0.3 * Math.sin(now / 47) + 0.2 * Math.sin(now / 83);
+    }
+    return 0;
+  }, []);
+
+  const simulateTalk = useCallback((text: string) => {
+    const ms = Math.min(SIM_MAX_MS, Math.max(900, text.length * SIM_MS_PER_CHAR));
+    simRef.current.until = performance.now() + ms;
+    if (simRef.current.timer) clearTimeout(simRef.current.timer);
+    setSimTalking(true);
+    simRef.current.timer = setTimeout(() => setSimTalking(false), ms);
+  }, []);
+
+  const stopSimTalk = useCallback(() => {
+    simRef.current.until = 0;
+    if (simRef.current.timer) clearTimeout(simRef.current.timer);
+    setSimTalking(false);
+  }, []);
+
   const resetVad = () => {
     vad.current = { ...vad.current, voiced: 0, silenceMs: 0, speechMs: 0, totalMs: 0, chunks: [], preroll: [] };
   };
 
-  const stopPlayback = () => {
+  const stopPlayback = useCallback(() => {
     try {
       sourceRef.current?.stop();
     } catch {
       /* قبلاً متوقف شده */
     }
     sourceRef.current = null;
-  };
+    analyserRef.current = null;
+    stopSimTalk();
+  }, [stopSimTalk]);
 
   const releaseAudio = () => {
     stopPlayback();
@@ -101,37 +155,62 @@ export function CallClient() {
     ctxRef.current = null;
   };
 
+  const finishCallRef = useRef<() => Promise<void>>(async () => {});
   const finishCall = useCallback(async () => {
     if (phaseRef.current === "ended") return;
     go("ended");
     releaseAudio();
     const id = callIdRef.current;
-    if (id) await fetch("/api/call/end", { method: "POST", body: JSON.stringify({ callId: id }) }).catch(() => {});
+    if (id) await fetch("/api/call/end", { method: "POST", body: JSON.stringify({ callId: id }), keepalive: true }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [go]);
+  useEffect(() => {
+    finishCallRef.current = finishCall;
+  }, [finishCall]);
+
+  // ابزارک سایت: وقتی پنجره‌ی ابزارک بسته می‌شود، تماس هم تمام شود
+  useEffect(() => {
+    if (!embed) return;
+    const onMsg = (e: MessageEvent) => {
+      if (e.source === window.parent && (e.data as { type?: string } | null)?.type === "carshop:end") void finishCallRef.current();
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [embed]);
 
   /** پخش پاسخ صوتی؛ بعد از پایان به حالت گوش دادن برمی‌گردد */
   const play = useCallback(
-    async (audio: AudioPayload, endAfter: boolean) => {
+    async (audio: AudioPayload, endAfter: boolean, text = "") => {
       const ctx = ctxRef.current;
+      let played = false;
       if (audio && ctx) {
         try {
           const bytes = Uint8Array.from(atob(audio.base64), (c) => c.charCodeAt(0));
           const buf = await ctx.decodeAudioData(bytes.buffer);
           const src = ctx.createBufferSource();
           src.buffer = buf;
-          src.connect(ctx.destination);
+          // صدا از تحلیلگر می‌گذرد تا لب آواتار با آن هماهنگ شود
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 1024;
+          src.connect(analyser);
+          analyser.connect(ctx.destination);
           sourceRef.current = src;
+          analyserRef.current = analyser;
           go("speaking");
+          played = true;
           await new Promise<void>((resolve) => {
             src.onended = () => resolve();
             src.start();
           });
-          sourceRef.current = null;
+          if (sourceRef.current === src) {
+            sourceRef.current = null;
+            analyserRef.current = null;
+          }
         } catch (e) {
           console.error("playback failed", e);
         }
       }
+      if (!played && text) simulateTalk(text);
       if (endAfter) {
         await finishCall();
         return;
@@ -142,7 +221,7 @@ export function CallClient() {
         go("listening");
       }
     },
-    [finishCall, go],
+    [finishCall, go, simulateTalk],
   );
 
   const sendTurn = useCallback(
@@ -171,7 +250,7 @@ export function CallClient() {
         }
         if (body instanceof FormData && data.userText) add({ role: "user", text: data.userText });
         if (data.reply) add({ role: "assistant", text: data.reply });
-        await play(data.audio ?? null, Boolean(data.endCall));
+        await play(data.audio ?? null, Boolean(data.endCall), data.reply ?? "");
       } catch {
         add({ role: "note", text: "ارتباط با سرور قطع شد." });
         go("listening");
@@ -247,7 +326,7 @@ export function CallClient() {
         }
       }
     },
-    [go, sendTurn],
+    [go, sendTurn, stopPlayback],
   );
 
   async function startCall() {
@@ -289,7 +368,7 @@ export function CallClient() {
       add({ role: "assistant", text: data.greeting ?? "" });
       resetVad();
       go("thinking");
-      await play(data.audio ?? null, false);
+      await play(data.audio ?? null, false, data.greeting ?? "");
     } catch (e) {
       add({ role: "note", text: e instanceof Error ? e.message : "شروع تماس ناموفق بود" });
       releaseAudio();
@@ -308,19 +387,24 @@ export function CallClient() {
   }
 
   const inCall = !["idle", "ended"].includes(phase);
+  const avatar = config?.avatar;
+  const showAvatar = Boolean(avatar?.enabled);
+  const assistantName = avatar?.name || "دستیار هوشمند";
   const ringColor =
     phase === "recording" ? "bg-red-500" : phase === "speaking" ? "bg-brand-600" : phase === "thinking" ? "bg-amber-500" : inCall ? "bg-emerald-500" : "bg-emerald-600";
 
   return (
-    <main className="mx-auto flex h-dvh max-w-xl flex-col p-4">
-      <header className="mb-3 text-center">
-        <h1 className="text-xl font-bold">{config?.shopName ?? "…"}</h1>
-        <p className="text-sm text-gray-500">تماس با دستیار هوشمند فروش</p>
-      </header>
+    <main className={`mx-auto flex h-dvh max-w-xl flex-col ${embed ? "p-3" : "p-4"}`}>
+      {!embed && (
+        <header className="mb-3 text-center">
+          <h1 className="text-xl font-bold">{config?.shopName ?? "…"}</h1>
+          <p className="text-sm text-gray-500">گفت‌وگو با دستیار هوشمند فروش</p>
+        </header>
+      )}
 
       {config?.demo && !inCall && (
         <div className="mb-3 rounded-xl bg-amber-50 p-3 text-xs leading-6 text-amber-800">
-          حالت نمایشی فعال است: پاسخ‌ها از یک الگوی ساده می‌آیند، نه هوش مصنوعی واقعی. برای استفاده‌ی واقعی، سرویس مدل زبانی را در تنظیمات سرور وصل کنید.
+          حالت نمایشی فعال است: پاسخ‌ها از یک الگوی ساده می‌آیند، نه هوش مصنوعی واقعی.{!embed && " برای استفاده‌ی واقعی، سرویس مدل زبانی را در تنظیمات سرور وصل کنید."}
         </div>
       )}
       {config && !config.stt && !inCall && (
@@ -332,28 +416,41 @@ export function CallClient() {
         </p>
       )}
 
-      <div className="card flex shrink-0 flex-col items-center gap-3 !py-4">
-        <div className="relative flex h-28 w-28 items-center justify-center">
-          <span
-            className={`absolute inset-0 rounded-full opacity-30 transition-transform ${ringColor}`}
-            style={{ transform: `scale(${1 + (phase === "recording" || phase === "listening" ? level * 0.35 : phase === "speaking" ? 0.15 : 0)})` }}
-          />
-          {inCall ? (
-            <button onClick={finishCall} className="relative z-10 h-20 w-20 rounded-full bg-red-600 text-white shadow-lg hover:bg-red-700" aria-label="پایان تماس">
-              پایان
-            </button>
-          ) : (
-            <button
-              onClick={startCall}
-              disabled={!config}
-              className="relative z-10 h-20 w-20 rounded-full bg-emerald-600 text-white shadow-lg hover:bg-emerald-700 disabled:opacity-50"
-              aria-label="شروع تماس"
-            >
-              {phase === "ended" ? "تماس دوباره" : "تماس"}
-            </button>
-          )}
-        </div>
+      <div className={`card flex shrink-0 flex-col items-center ${embed ? "gap-2 !py-3" : "gap-3 !py-5"}`}>
+        {showAvatar && avatar ? (
+          <>
+            <Avatar view={avatar} state={toAvatarState(phase, simTalking)} getLevel={mouthLevel} userLevel={level} size={embed ? 112 : 168} />
+            <div className="text-center leading-6">
+              <div className="font-bold">{assistantName}</div>
+              {embed && <div className="text-xs text-gray-500">{config?.shopName}</div>}
+            </div>
+          </>
+        ) : (
+          <div className={`relative flex items-center justify-center ${embed ? "h-20 w-20" : "h-28 w-28"}`}>
+            <span
+              className={`absolute inset-0 rounded-full opacity-30 transition-transform ${ringColor}`}
+              style={{ transform: `scale(${1 + (phase === "recording" || phase === "listening" ? level * 0.35 : phase === "speaking" ? 0.15 : 0)})` }}
+            />
+            <span className={`relative z-10 flex h-3/4 w-3/4 items-center justify-center rounded-full text-3xl text-white shadow-lg ${ringColor}`} aria-hidden>
+              📞
+            </span>
+          </div>
+        )}
         <p className="text-sm text-gray-600" aria-live="polite">{PHASE_TEXT[phase]}</p>
+        {inCall ? (
+          <button onClick={finishCall} className="btn rounded-full bg-red-600 px-8 py-2.5 text-white hover:bg-red-700" aria-label="پایان تماس">
+            پایان تماس
+          </button>
+        ) : (
+          <button
+            onClick={startCall}
+            disabled={!config}
+            className="btn rounded-full bg-emerald-600 px-8 py-2.5 text-base text-white shadow hover:bg-emerald-700"
+            aria-label="شروع تماس"
+          >
+            {phase === "ended" ? "تماس دوباره" : "شروع تماس"}
+          </button>
+        )}
         {inCall && micOk && config?.stt && (
           <label className="flex items-center gap-2 text-xs text-gray-500">
             <input type="checkbox" checked={bargeIn} onChange={(e) => setBargeIn(e.target.checked)} />

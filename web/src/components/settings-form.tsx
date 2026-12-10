@@ -1,8 +1,9 @@
 "use client";
 
-import { useActionState } from "react";
+import { startTransition, useActionState } from "react";
 import { saveSettings } from "@/app/admin/actions";
-import type { AgentSettings, ShopSettings } from "@/lib/settings";
+import { AvatarSettingsSection } from "@/components/avatar-settings";
+import type { AgentSettings, AvatarSettings, ShopSettings } from "@/lib/settings";
 
 const DAYS: [keyof ShopSettings["hours"], string][] = [
   ["sat", "شنبه"],
@@ -24,16 +25,39 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-export function SettingsForm({ shop, agent }: { shop: ShopSettings; agent: AgentSettings }) {
+export function SettingsForm({
+  shop,
+  agent,
+  avatar,
+  origin,
+}: {
+  shop: ShopSettings;
+  agent: AgentSettings;
+  avatar: AvatarSettings;
+  origin: string;
+}) {
   const [state, action, pending] = useActionState(saveSettings, { message: "" });
   return (
-    <form action={action} className="space-y-6">
+    <form
+      // ارسال دستی تا React بعد از ذخیره فرم را به مقدارهای اولیه برنگرداند (فیلدهای کنترل‌شده‌ی آواتار)
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        startTransition(() => action(data));
+      }}
+      className="space-y-6"
+    >
       <section className="card space-y-4">
         <h2 className="text-lg font-bold">اطلاعات نمایشگاه</h2>
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="نام نمایشگاه"><input name="name" defaultValue={shop.name} className="input" /></Field>
           <Field label="تلفن نمایشگاه"><input name="phone" defaultValue={shop.phone} className="input" /></Field>
-          <Field label="آدرس"><input name="address" defaultValue={shop.address} className="input" /></Field>
+          <div className="grid grid-cols-3 gap-4">
+            <Field label="شهر"><input name="city" defaultValue={shop.city} className="input" /></Field>
+            <div className="col-span-2">
+              <Field label="آدرس کامل" hint="دستیار همین را به مشتری می‌گوید"><input name="address" defaultValue={shop.address} className="input" /></Field>
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-4">
             <Field label="موبایل فروشنده" hint="برای پیامک مشتری داغ و درخواست تماس">
               <input name="salesPhone" defaultValue={shop.salesPhone} className="input ltr" placeholder="09xxxxxxxxx" />
@@ -84,7 +108,7 @@ export function SettingsForm({ shop, agent }: { shop: ShopSettings; agent: Agent
 
       <section className="card space-y-4">
         <h2 className="text-lg font-bold">دستیار هوشمند</h2>
-        <Field label="جمله‌ی خوش‌آمد" hint="{shop} با نام نمایشگاه جایگزین می‌شود">
+        <Field label="جمله‌ی خوش‌آمد" hint="{shop} = نام نمایشگاه · {name} = نام دستیار (بخش آواتار) · {assistant} = «سارا، دستیار هوشمند نمایشگاه». بهتر است مشتری بداند با دستیار هوشمند صحبت می‌کند.">
           <textarea name="greeting" defaultValue={agent.greeting} rows={2} className="input" />
         </Field>
         <Field label="دستورالعمل‌های اضافه" hint="مثلاً: «اگر مشتری دنبال خودروی خارجی بود، بگو هفته‌ی بعد محموله‌ی جدید می‌رسد.»">
@@ -92,7 +116,9 @@ export function SettingsForm({ shop, agent }: { shop: ShopSettings; agent: Agent
         </Field>
       </section>
 
-      <div className="flex items-center gap-3">
+      <AvatarSettingsSection avatar={avatar} origin={origin} />
+
+      <div className="sticky bottom-0 -mx-1 flex items-center gap-3 bg-[#f6f7fb]/90 px-1 py-3 backdrop-blur">
         <button className="btn-primary" disabled={pending}>{pending ? "در حال ذخیره…" : "ذخیره‌ی تنظیمات"}</button>
         {state.message && <span className="text-sm text-emerald-700">{state.message}</span>}
       </div>

@@ -17,10 +17,11 @@ export function rateLimit(key: string, limit: number, windowMs: number): boolean
   return true;
 }
 
+/**
+ * آی‌پی مشتری پشت پراکسی (لیارا، Nginx): آخرین مقدار X-Forwarded-For را پراکسی خودمان اضافه کرده است؛
+ * مقدارهای اول را خود درخواست‌دهنده می‌تواند جعل کند.
+ */
 export function clientIp(req: Request): string {
-  return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    "unknown"
-  );
+  const forwarded = req.headers.get("x-forwarded-for")?.split(",").map((s) => s.trim()).filter(Boolean);
+  return forwarded?.at(-1) || req.headers.get("x-real-ip") || "unknown";
 }

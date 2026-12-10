@@ -1,13 +1,18 @@
+import { headers } from "next/headers";
 import { PageHeader, Section } from "@/components/ui";
 import { SettingsForm } from "@/components/settings-form";
 import { requireAdmin } from "@/lib/auth";
 import { llmStatus } from "@/lib/providers/llm";
-import { getAgentSettings, getShop } from "@/lib/settings";
+import { getAgentSettings, getAvatar, getShop } from "@/lib/settings";
 import { voiceStatus } from "@/lib/voice";
 
 export default async function SettingsPage() {
   await requireAdmin();
-  const [shop, agent] = await Promise.all([getShop(), getAgentSettings()]);
+  const [shop, agent, avatar, h] = await Promise.all([getShop(), getAgentSettings(), getAvatar(), headers()]);
+  // نشانی عمومی برنامه برای کد ابزارک (پشت پراکسی لیارا: x-forwarded-*)
+  const proto = h.get("x-forwarded-proto")?.split(",")[0]?.trim() || "http";
+  const host = h.get("x-forwarded-host")?.split(",")[0]?.trim() || h.get("host") || "localhost:3000";
+  const origin = process.env.PUBLIC_APP_URL?.replace(/\/+$/, "") || `${proto}://${host}`;
   const llm = llmStatus();
   const voice = voiceStatus();
   const n8n = Boolean(process.env.N8N_WEBHOOK_BASE_URL);
@@ -23,7 +28,7 @@ export default async function SettingsPage() {
         </ul>
         <p className="mt-3 text-xs text-gray-500">این موارد در فایل ‎.env‎ سرور تنظیم می‌شوند (راهنما در docs/providers.md).</p>
       </Section>
-      <SettingsForm shop={shop} agent={agent} />
+      <SettingsForm shop={shop} agent={agent} avatar={avatar} origin={origin} />
     </div>
   );
 }

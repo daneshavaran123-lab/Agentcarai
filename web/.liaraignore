@@ -1,0 +1,6 @@
+# وقتی این فایل هست، لیارا ‎.gitignore‎ را نمی‌خواند
+node_modules
+.next
+.env*
+*.tsbuildinfo
+npm-debug.log*

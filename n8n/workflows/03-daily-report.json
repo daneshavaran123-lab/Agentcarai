@@ -50,28 +50,34 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "WITH d AS (SELECT (now() AT TIME ZONE 'Asia/Tehran')::date AS today)\nSELECT\n  (SELECT count(*) FROM calls, d WHERE (started_at AT TIME ZONE 'Asia/Tehran')::date = d.today)::int AS calls,\n  (SELECT count(*) FROM calls, d WHERE (started_at AT TIME ZONE 'Asia/Tehran')::date = d.today AND interest_level = 'hot')::int AS hot,\n  (SELECT count(*) FROM appointments, d WHERE (created_at AT TIME ZONE 'Asia/Tehran')::date = d.today)::int AS booked,\n  (SELECT count(*) FROM appointments, d WHERE (scheduled_at AT TIME ZONE 'Asia/Tehran')::date = d.today + 1\n      AND status IN ('scheduled', 'confirmed'))::int AS tomorrow,\n  (SELECT count(*) FROM car_requests, d WHERE (created_at AT TIME ZONE 'Asia/Tehran')::date = d.today)::int AS leads,\n  (SELECT count(*) FROM sell_requests, d WHERE (created_at AT TIME ZONE 'Asia/Tehran')::date = d.today)::int AS sells,\n  (SELECT count(*) FROM callback_requests WHERE status = 'open')::int AS open_callbacks,\n  (SELECT value->>'managerPhone' FROM settings WHERE key = 'shop') AS manager_phone,\n  (SELECT value->>'name' FROM settings WHERE key = 'shop') AS shop_name;",
-        "options": {}
+        "url": "={{ ($env.APP_URL || 'http://web:3000') }}/api/n8n/daily-report",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $env.N8N_WEBHOOK_SECRET }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000
+        }
       },
       "id": "c7ce6a3e-f72b-52ea-b831-334aea50c8a8",
       "name": "آمار امروز",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.6,
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         220,
         0
       ],
-      "credentials": {
-        "postgres": {
-          "id": "CarShopPgCred001",
-          "name": "پایگاه داده نمایشگاه"
-        }
-      }
+      "retryOnFail": true,
+      "maxTries": 3
     },
     {
       "parameters": {
-        "jsCode": "const fa = (s) => String(s ?? '').replace(/\\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);\nconst r = $input.first().json;\n// شماره‌ی مدیر در پنل → تنظیمات\nif (!r.manager_phone) return [];\nconst lines = [\n  `گزارش امروز ${r.shop_name}`,\n  `تماس‌ها: ${fa(r.calls)} (مشتری داغ: ${fa(r.hot)})`,\n  `وقت‌های ثبت‌شده امروز: ${fa(r.booked)}`,\n  `وقت‌های فردا: ${fa(r.tomorrow)}`,\n  `درخواست خرید جدید: ${fa(r.leads)}`,\n  `فروش/معاوضه: ${fa(r.sells)}`,\n  `منتظر تماس فروشنده: ${fa(r.open_callbacks)}`,\n];\nreturn [{ json: { kind: 'daily_report', to: r.manager_phone, call_id: '', message: lines.join('\\n') } }];\n"
+        "jsCode": "const fa = (s) => String(s ?? '').replace(/\\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);\n// ورودی: GET /api/n8n/daily-report از برنامه\nconst r = $input.first().json;\n// شماره‌ی مدیر در پنل → تنظیمات\nif (!r.manager_phone) return [];\nconst lines = [\n  `گزارش امروز ${r.shop_name}`,\n  `تماس‌ها: ${fa(r.calls)} (مشتری داغ: ${fa(r.hot)})`,\n  `وقت‌های ثبت‌شده امروز: ${fa(r.booked)}`,\n  `وقت‌های فردا: ${fa(r.tomorrow)}`,\n  `درخواست خرید جدید: ${fa(r.leads)}`,\n  `فروش/معاوضه: ${fa(r.sells)}`,\n  `منتظر تماس فروشنده: ${fa(r.open_callbacks)}`,\n];\nreturn [{ json: { kind: 'daily_report', to: r.manager_phone, call_id: '', message: lines.join('\\n') } }];\n"
       },
       "id": "7e499eb7-d078-582e-a8ec-a1c44d8f23dc",
       "name": "ساخت پیامک",
@@ -156,26 +162,34 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO notifications (kind, channel, recipient, message, status, provider_response, call_id)\nVALUES ($1, 'sms', $2, $3, $4, $5::jsonb, NULLIF($6, '')::uuid);",
+        "method": "POST",
+        "url": "={{ ($env.APP_URL || 'http://web:3000') }}/api/n8n/notifications",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $env.N8N_WEBHOOK_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ kind: $('ساخت پیامک').item.json.kind, to: $('ساخت پیامک').item.json.to, message: $('ساخت پیامک').item.json.message, call_id: $('ساخت پیامک').item.json.call_id || null, appointment_id: $('ساخت پیامک').item.json.appointment_id || null, status: $json.error ? 'failed' : ($json.return ? ($json.return.status == 200 ? 'sent' : 'failed') : 'dry_run'), provider_response: ($json.error ? { error: $json.error } : ($json.return ? $json : {})) }) }}",
         "options": {
-          "queryReplacement": "={{ [ $('ساخت پیامک').item.json.kind, $('ساخت پیامک').item.json.to, $('ساخت پیامک').item.json.message, $json.error ? 'failed' : ($json.return ? ($json.return.status == 200 ? 'sent' : 'failed') : 'dry_run'), JSON.stringify($json.error ? { error: $json.error } : ($json.return ? $json : {})), String($('ساخت پیامک').item.json.call_id || '') ] }}"
+          "timeout": 20000
         }
       },
       "id": "4439eedc-62d3-5dcd-bb3a-bfd44d51c88c",
       "name": "ثبت در گزارش پیامک‌ها",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.6,
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1180,
         0
       ],
-      "credentials": {
-        "postgres": {
-          "id": "CarShopPgCred001",
-          "name": "پایگاه داده نمایشگاه"
-        }
-      }
+      "retryOnFail": true,
+      "maxTries": 3
     }
   ],
   "connections": {

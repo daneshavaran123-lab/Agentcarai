@@ -3,6 +3,7 @@ import type { WeekdayKey } from "./calendar";
 
 export type ShopSettings = {
   name: string;
+  city: string;
   address: string;
   phone: string;
   salesPhone: string; // موبایل فروشنده برای اعلان‌ها و درخواست تماس
@@ -21,7 +22,8 @@ export type AgentSettings = {
 };
 
 export const DEFAULT_SHOP: ShopSettings = {
-  name: "نمایشگاه خودرو",
+  name: "نمایشگاه خودرو داوودی",
+  city: "مشهد",
   address: "",
   phone: "",
   salesPhone: "",
@@ -43,8 +45,29 @@ export const DEFAULT_SHOP: ShopSettings = {
 };
 
 export const DEFAULT_AGENT: AgentSettings = {
-  greeting: "سلام، وقتتون بخیر. دستیار هوشمند {shop} هستم. چطور می‌تونم کمکتون کنم؟",
+  greeting: "سلام، وقتتون بخیر. {shop}، من {assistant} هستم. چطور می‌تونم کمکتون کنم؟",
   extraInstructions: "",
+};
+
+/** آواتار دستیار در صفحه‌ی تماس و ابزارک سایت */
+export type AvatarSettings = {
+  enabled: boolean;
+  style: "builtin" | "image"; // builtin = شخصیت متحرک آماده · image = تصویر دلخواه
+  name: string; // نام دستیار، مثلاً «سارا»؛ خالی = «دستیار هوشمند»
+  character: "female" | "male";
+  color: string; // رنگ لباس/تم
+  imageId: number | null; // تصویر اصلی (دهان بسته)
+  talkingImageId: number | null; // اختیاری: تصویر دهان باز برای حرکت لب
+};
+
+export const DEFAULT_AVATAR: AvatarSettings = {
+  enabled: true,
+  style: "builtin",
+  name: "",
+  character: "female",
+  color: "#1d4ed8",
+  imageId: null,
+  talkingImageId: null,
 };
 
 export async function getSetting<T>(key: string, fallback: T): Promise<T> {
@@ -66,3 +89,18 @@ export async function setSetting(key: string, value: unknown): Promise<void> {
 
 export const getShop = () => getSetting<ShopSettings>("shop", DEFAULT_SHOP);
 export const getAgentSettings = () => getSetting<AgentSettings>("agent", DEFAULT_AGENT);
+export const getAvatar = () => getSetting<AvatarSettings>("avatar", DEFAULT_AVATAR);
+
+/**
+ * متن خوش‌آمد:
+ *   {shop}      نام نمایشگاه
+ *   {name}      نام دستیار (خالی = «دستیار هوشمند»)
+ *   {assistant} «سارا، دستیار هوشمند نمایشگاه» یا اگر نامی نیست «دستیار هوشمند نمایشگاه»
+ */
+export function renderGreeting(template: string, shop: ShopSettings, avatar: AvatarSettings): string {
+  const name = avatar.name.trim();
+  return template
+    .replaceAll("{shop}", shop.name)
+    .replaceAll("{assistant}", name ? `${name}، دستیار هوشمند نمایشگاه` : "دستیار هوشمند نمایشگاه")
+    .replaceAll("{name}", name || "دستیار هوشمند");
+}

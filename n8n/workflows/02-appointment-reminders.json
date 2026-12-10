@@ -50,28 +50,34 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT a.id, a.kind, COALESCE(a.call_id::text, '') AS call_id, cu.name, cu.phone,\n       to_char(a.scheduled_at AT TIME ZONE 'Asia/Tehran', 'HH24:MI') AS time,\n       s.value->>'name' AS shop_name, s.value->>'address' AS shop_address, s.value->>'phone' AS shop_phone\n  FROM appointments a\n  JOIN customers cu ON cu.id = a.customer_id\n  LEFT JOIN settings s ON s.key = 'shop'\n WHERE a.status IN ('scheduled', 'confirmed')\n   AND a.reminder_sent_at IS NULL\n   AND cu.phone IS NOT NULL\n   AND a.scheduled_at BETWEEN now() + interval '45 minutes' AND now() + interval '3 hours'\n   AND a.created_at < now() - interval '30 minutes'\n ORDER BY a.scheduled_at\n LIMIT 50;",
-        "options": {}
+        "url": "={{ ($env.APP_URL || 'http://web:3000') }}/api/n8n/reminders",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $env.N8N_WEBHOOK_SECRET }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000
+        }
       },
       "id": "f3268dae-a064-5e27-ad59-f62b878bea10",
       "name": "وقت‌های نزدیک",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.6,
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         220,
         0
       ],
-      "credentials": {
-        "postgres": {
-          "id": "CarShopPgCred001",
-          "name": "پایگاه داده نمایشگاه"
-        }
-      }
+      "retryOnFail": true,
+      "maxTries": 3
     },
     {
       "parameters": {
-        "jsCode": "// یادآوری چند ساعت قبل از وقت بازدید\nconst KIND = { visit: 'بازدید', test_drive: 'تست‌درایو', inspection: 'کارشناسی خودرو' };\nconst fa = (s) => String(s ?? '').replace(/\\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);\nreturn $input.all()\n  .filter(({ json: a }) => a.id && a.phone)\n  .map(({ json: a }) => ({\n    json: {\n      kind: 'appointment_reminder',\n      appointment_id: String(a.id),\n      to: a.phone,\n      call_id: a.call_id || '',\n      message: `${a.name ? a.name + ' عزیز' : 'مشتری گرامی'}، یادآوری: امروز ساعت ${fa(a.time)} وقت ${KIND[a.kind] || 'بازدید'} شما در ${a.shop_name} است.\\nآدرس: ${a.shop_address}\\nتلفن: ${fa(a.shop_phone)}`,\n    },\n  }));\n"
+        "jsCode": "// یادآوری چند ساعت قبل از وقت بازدید\n// ورودی: GET /api/n8n/reminders از برنامه → { shop, items }\nconst { shop = {}, items = [] } = $input.first().json;\nconst fa = (s) => String(s ?? '').replace(/\\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);\nreturn items\n  .filter((a) => a.appointment_id && a.phone)\n  .map((a) => ({\n    json: {\n      kind: 'appointment_reminder',\n      appointment_id: a.appointment_id,\n      to: a.phone,\n      call_id: a.call_id || '',\n      message: `${a.name ? a.name + ' عزیز' : 'مشتری گرامی'}، یادآوری: امروز ساعت ${a.time_fa} وقت ${a.kind_fa} شما در ${shop.name} است.\\nآدرس: ${shop.address}\\nتلفن: ${fa(shop.phone)}`,\n    },\n  }));\n"
       },
       "id": "4020ec16-d1ff-57ce-b7b1-9a8bf148d0c3",
       "name": "ساخت پیامک",
@@ -156,26 +162,34 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "WITH done AS (UPDATE appointments SET reminder_sent_at = now() WHERE id = $7::bigint)\nINSERT INTO notifications (kind, channel, recipient, message, status, provider_response, call_id)\nVALUES ($1, 'sms', $2, $3, $4, $5::jsonb, NULLIF($6, '')::uuid);",
+        "method": "POST",
+        "url": "={{ ($env.APP_URL || 'http://web:3000') }}/api/n8n/notifications",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $env.N8N_WEBHOOK_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ kind: $('ساخت پیامک').item.json.kind, to: $('ساخت پیامک').item.json.to, message: $('ساخت پیامک').item.json.message, call_id: $('ساخت پیامک').item.json.call_id || null, appointment_id: $('ساخت پیامک').item.json.appointment_id || null, status: $json.error ? 'failed' : ($json.return ? ($json.return.status == 200 ? 'sent' : 'failed') : 'dry_run'), provider_response: ($json.error ? { error: $json.error } : ($json.return ? $json : {})) }) }}",
         "options": {
-          "queryReplacement": "={{ [ $('ساخت پیامک').item.json.kind, $('ساخت پیامک').item.json.to, $('ساخت پیامک').item.json.message, $json.error ? 'failed' : ($json.return ? ($json.return.status == 200 ? 'sent' : 'failed') : 'dry_run'), JSON.stringify($json.error ? { error: $json.error } : ($json.return ? $json : {})), String($('ساخت پیامک').item.json.call_id || ''), $('ساخت پیامک').item.json.appointment_id ] }}"
+          "timeout": 20000
         }
       },
       "id": "7e432593-9a59-5d37-9da6-97e7ef44949f",
       "name": "ثبت در گزارش پیامک‌ها",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.6,
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1180,
         0
       ],
-      "credentials": {
-        "postgres": {
-          "id": "CarShopPgCred001",
-          "name": "پایگاه داده نمایشگاه"
-        }
-      }
+      "retryOnFail": true,
+      "maxTries": 3
     }
   ],
   "connections": {

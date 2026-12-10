@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { SESSION_COOKIE, verifySessionToken } from "./session";
@@ -18,8 +19,21 @@ export async function adminOr401(): Promise<Response | null> {
   return Response.json({ error: "unauthorized" }, { status: 401 });
 }
 
-/** برای سرویس‌های داخلی (درگاه تلفن، n8n) با هدر X-Internal-Token */
+function safeEqual(a: string, b: string): boolean {
+  const ha = createHash("sha256").update(a).digest();
+  const hb = createHash("sha256").update(b).digest();
+  return timingSafeEqual(ha, hb);
+}
+
+/** برای پل تلفن با هدر X-Internal-Token */
 export function isInternalRequest(req: Request): boolean {
   const token = process.env.INTERNAL_API_TOKEN;
-  return Boolean(token) && req.headers.get("x-internal-token") === token;
+  return Boolean(token) && safeEqual(req.headers.get("x-internal-token") ?? "", token!);
+}
+
+/** برای n8n با هدر X-Webhook-Secret (همان N8N_WEBHOOK_SECRET) */
+export function n8nOr401(req: Request): Response | null {
+  const secret = process.env.N8N_WEBHOOK_SECRET;
+  if (secret && safeEqual(req.headers.get("x-webhook-secret") ?? "", secret)) return null;
+  return Response.json({ error: "unauthorized" }, { status: 401 });
 }

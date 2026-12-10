@@ -1,0 +1,9 @@
+{
+  "platform": "next",
+  "app": "davoudi-ai",
+  "port": 3000,
+  "next": {
+    "nodeVersion": "22",
+    "mirror": true
+  }
+}

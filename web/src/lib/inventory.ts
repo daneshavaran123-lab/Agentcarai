@@ -3,7 +3,7 @@
 
 import crypto from "node:crypto";
 import ExcelJS from "exceljs";
-import { pool, q } from "./db";
+import { ensureSchema, pool, q } from "./db";
 import { formatToman, normalizeFa, toEnDigits } from "./persian";
 import { getShop } from "./settings";
 import { notifyN8n } from "./n8n";
@@ -220,6 +220,7 @@ export async function importInventory(buffer: Buffer, filename: string, fullSync
   }
 
   const parseErrors = errors.length;
+  await ensureSchema();
   const client = await pool.connect();
   let importId = 0;
   let inserted = 0;

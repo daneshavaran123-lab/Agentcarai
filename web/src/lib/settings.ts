@@ -52,12 +52,14 @@ export const DEFAULT_AGENT: AgentSettings = {
 /** آواتار دستیار در صفحه‌ی تماس و ابزارک سایت */
 export type AvatarSettings = {
   enabled: boolean;
-  style: "builtin" | "image"; // builtin = شخصیت متحرک آماده · image = تصویر دلخواه
+  style: "builtin" | "image" | "video"; // builtin = شخصیت متحرک آماده · image = تصویر دلخواه · video = ویدئوی واقعی
   name: string; // نام دستیار، مثلاً «سارا»؛ خالی = «دستیار هوشمند»
   character: "female" | "male";
   color: string; // رنگ لباس/تم
   imageId: number | null; // تصویر اصلی (دهان بسته)
   talkingImageId: number | null; // اختیاری: تصویر دهان باز برای حرکت لب
+  idleVideoId: number | null; // ویدئوی حالت عادی (ساکت، حلقه‌ای)
+  talkingVideoId: number | null; // اختیاری: ویدئوی همان شخص در حال صحبت
 };
 
 export const DEFAULT_AVATAR: AvatarSettings = {
@@ -68,6 +70,8 @@ export const DEFAULT_AVATAR: AvatarSettings = {
   color: "#1d4ed8",
   imageId: null,
   talkingImageId: null,
+  idleVideoId: null,
+  talkingVideoId: null,
 };
 
 export async function getSetting<T>(key: string, fallback: T): Promise<T> {

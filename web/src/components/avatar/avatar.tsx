@@ -4,9 +4,10 @@ import { useEffect, useRef } from "react";
 import type { AvatarView } from "@/lib/avatar";
 
 /**
- * آواتار دستیار: یک شخصیت متحرک آماده (SVG) یا تصویر دلخواه.
+ * آواتار دستیار: یک شخصیت متحرک آماده (SVG)، تصویر دلخواه، یا ویدئوی واقعی
+ * (یک کلیپ ساکت و یک کلیپ در حال صحبت که هنگام صدای دستیار جابه‌جا می‌شوند).
  *
- * برای جایگزینی با آواتار سه‌بعدی یا ویدئویی کافی است کامپوننتی با همین ورودی‌ها بسازید:
+ * برای جایگزینی با آواتار سه‌بعدی یا هم‌گام‌سازی لب کافی است کامپوننتی با همین ورودی‌ها بسازید:
  *   state     → idle | listening | thinking | speaking
  *   getLevel  → هر فریم صدا زده می‌شود و باز بودن دهان را بین ۰ و ۱ برمی‌گرداند
  *   userLevel → بلندی صدای مشتری (برای نمایش «در حال شنیدن»)
@@ -45,6 +46,8 @@ export function Avatar({ view, state, getLevel, userLevel = 0, size = 168 }: Pro
   const smileRef = useRef<SVGPathElement>(null);
   const imgTalkRef = useRef<HTMLImageElement>(null);
   const imgWrapRef = useRef<HTMLDivElement>(null);
+  const vidIdleRef = useRef<HTMLVideoElement>(null);
+  const vidTalkRef = useRef<HTMLVideoElement>(null);
   const getLevelRef = useRef(getLevel);
   const stateRef = useRef(state);
 
@@ -57,37 +60,101 @@ export function Avatar({ view, state, getLevel, userLevel = 0, size = 168 }: Pro
   useEffect(() => {
     let raf = 0;
     let smooth = 0;
+    let lastVoice = -Infinity;
+    let talking = false;
     const tick = () => {
-      const target = stateRef.current === "speaking" ? Math.max(0, Math.min(1, getLevelRef.current?.() ?? 0)) : 0;
+      const speaking = stateRef.current === "speaking";
+      const target = speaking ? Math.max(0, Math.min(1, getLevelRef.current?.() ?? 0)) : 0;
       // باز شدن سریع، بسته شدن نرم‌تر
       smooth += (target - smooth) * (target > smooth ? 0.55 : 0.25);
       if (mouthRef.current) mouthRef.current.setAttribute("ry", (smooth * 7).toFixed(2));
       if (smileRef.current) smileRef.current.style.opacity = String(Math.max(0, 1 - smooth * 5));
       if (imgTalkRef.current) imgTalkRef.current.style.opacity = smooth > 0.22 ? "1" : "0";
       if (imgWrapRef.current) imgWrapRef.current.style.transform = `scale(${1 + smooth * 0.035})`;
+      if (vidTalkRef.current) {
+        // ویدئوی صحبت تا وقتی صدا هست دیده می‌شود و در مکث‌های کوتاه بین کلمه‌ها نمی‌پرد
+        const now = performance.now();
+        if (speaking && smooth > 0.12) lastVoice = now;
+        const on = speaking && now - lastVoice < 450;
+        if (on !== talking) {
+          talking = on;
+          vidTalkRef.current.style.opacity = on ? "1" : "0";
+        }
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const useImage = view.style === "image" && Boolean(view.image);
+  const useVideo = view.style === "video" && Boolean(view.idleVideo);
+  const useImage = !useVideo && view.style === "image" && Boolean(view.image);
+
+  // پخش خودکار بی‌صدا: ویژگی muted در HTML سرور همیشه نوشته نمی‌شود، پس اینجا هم تنظیم می‌شود
+  useEffect(() => {
+    if (!useVideo) return;
+    for (const v of [vidIdleRef.current, vidTalkRef.current]) {
+      if (!v) continue;
+      v.muted = true;
+      v.defaultMuted = true;
+      void v.play().catch(() => {
+        // حالت کم‌مصرف آیفون پخش خودکار را می‌بندد؛ تصویر ثابت (poster) دیده می‌شود
+      });
+    }
+  }, [useVideo, view.idleVideo, view.talkingVideo]);
+
   const ringScale = state === "listening" ? 1 + Math.min(1, userLevel) * 0.12 : state === "speaking" ? 1.06 : 1;
   const ringTone =
     state === "listening" ? "bg-emerald-400" : state === "speaking" ? "" : state === "thinking" ? "bg-amber-400" : "bg-gray-300";
   const label = view.name || "دستیار هوشمند";
+  // ویدئو قاب عمودی دارد (مثل تماس تصویری)، بقیه گرد
+  const height = useVideo ? Math.round(size * 1.25) : size;
+  const round = useVideo ? "rounded-[28px]" : "rounded-full";
+  const realistic = useVideo || useImage;
 
   return (
-    <div className="relative" style={{ width: size, height: size }} role="img" aria-label={`آواتار ${label}`}>
+    <div className="relative" style={{ width: size, height }} role="img" aria-label={`آواتار ${label}`}>
       <span
-        className={`absolute inset-0 rounded-full opacity-30 transition-transform duration-150 ${ringTone}`}
+        className={`absolute inset-0 opacity-30 transition-transform duration-150 ${round} ${ringTone}`}
         style={{ transform: `scale(${ringScale})`, background: state === "speaking" ? view.color : undefined }}
       />
       <div
-        className="absolute inset-[6px] overflow-hidden rounded-full border-4 border-white shadow-lg"
+        className={`absolute inset-[6px] overflow-hidden border-4 border-white shadow-lg ${useVideo ? "rounded-[24px]" : "rounded-full"}`}
         style={{ background: `linear-gradient(180deg, ${shade(view.color, 0.55)} 0%, ${shade(view.color, 0.42)} 100%)` }}
       >
-        {useImage ? (
+        {useVideo ? (
+          <>
+            <video
+              ref={vidIdleRef}
+              src={view.idleVideo!}
+              poster={view.image ?? undefined}
+              className="absolute inset-0 h-full w-full object-cover"
+              autoPlay
+              muted
+              loop
+              playsInline
+              preload="auto"
+              disablePictureInPicture
+              disableRemotePlayback
+              aria-hidden
+            />
+            {view.talkingVideo && (
+              <video
+                ref={vidTalkRef}
+                src={view.talkingVideo}
+                className="absolute inset-0 h-full w-full object-cover opacity-0 transition-opacity duration-150"
+                autoPlay
+                muted
+                loop
+                playsInline
+                preload="auto"
+                disablePictureInPicture
+                disableRemotePlayback
+                aria-hidden
+              />
+            )}
+          </>
+        ) : useImage ? (
           <div ref={imgWrapRef} className="relative h-full w-full transition-transform">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={view.image!} alt="" className="absolute inset-0 h-full w-full object-cover" draggable={false} />
@@ -104,6 +171,16 @@ export function Avatar({ view, state, getLevel, userLevel = 0, size = 168 }: Pro
           </div>
         ) : (
           <BuiltinFigure view={view} state={state} mouthRef={mouthRef} smileRef={smileRef} />
+        )}
+        {realistic && (
+          // چهره‌ی واقعی نباید مشتری را به اشتباه بیندازد: همیشه پیداست که دستیار هوشمند است
+          <span
+            className={`absolute left-1/2 -translate-x-1/2 rounded-full bg-black/55 whitespace-nowrap text-white ${
+              size < 120 ? "bottom-1 px-1.5 py-px text-[9px]" : "bottom-2 px-2 py-0.5 text-[10px]"
+            }`}
+          >
+            دستیار هوشمند
+          </span>
         )}
       </div>
       {state === "thinking" && (

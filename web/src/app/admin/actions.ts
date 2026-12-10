@@ -161,13 +161,13 @@ export async function saveSettings(_prev: { message: string }, formData: FormDat
     greeting: get("greeting") || DEFAULT_AGENT.greeting,
     extraInstructions: get("extraInstructions"),
   };
-  // تصویرهای آواتار جدا (API بارگذاری) ذخیره می‌شوند و اینجا دست نمی‌خورند
+  // تصویرها و ویدئوهای آواتار جدا (API بارگذاری) ذخیره می‌شوند و اینجا دست نمی‌خورند
   const current = await getAvatar();
   const color = get("avatarColor");
   const avatar: AvatarSettings = {
     ...current,
     enabled: get("avatarEnabled") === "on",
-    style: get("avatarStyle") === "image" ? "image" : "builtin",
+    style: get("avatarStyle") === "video" ? "video" : get("avatarStyle") === "image" ? "image" : "builtin",
     name: get("avatarName").slice(0, 30),
     character: get("avatarCharacter") === "male" ? "male" : "female",
     color: /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : current.color,

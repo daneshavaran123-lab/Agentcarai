@@ -544,6 +544,9 @@ export function CallClient({
   const avatar = config?.avatar;
   const showAvatar = Boolean(avatar?.enabled);
   const assistantName = avatar?.name || "دستیار هوشمند";
+  // آواتار ویدئویی قاب عمودی دارد و بزرگ‌تر نشان داده می‌شود تا چهره دیده شود
+  const videoAvatar = avatar?.style === "video";
+  const avatarSize = chat && inCall ? (videoAvatar ? 112 : 88) : embed ? (videoAvatar ? 128 : 112) : videoAvatar ? 200 : 168;
   const ringColor =
     phase === "recording" ? "bg-red-500" : phase === "speaking" ? "bg-brand-600" : phase === "thinking" ? "bg-amber-500" : inCall ? "bg-emerald-500" : "bg-emerald-600";
 
@@ -570,7 +573,7 @@ export function CallClient({
       <div className={`card flex shrink-0 flex-col items-center ${embed ? "gap-2 !py-3" : "gap-3 !py-5"}`}>
         {showAvatar && avatar ? (
           <>
-            <Avatar view={avatar} state={toAvatarState(phase, simTalking)} getLevel={mouthLevel} userLevel={level} size={chat && inCall ? 88 : embed ? 112 : 168} />
+            <Avatar view={avatar} state={toAvatarState(phase, simTalking)} getLevel={mouthLevel} userLevel={level} size={avatarSize} />
             <div className="text-center leading-6">
               <div className="font-bold">{assistantName}</div>
               {embed && <div className="text-xs text-gray-500">{config?.shopName}</div>}

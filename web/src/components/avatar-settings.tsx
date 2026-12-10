@@ -3,10 +3,36 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Avatar, type AvatarState } from "@/components/avatar/avatar";
-import type { AvatarView } from "@/lib/avatar";
+import { AVATAR_VIDEO_MAX_BYTES, toAvatarView } from "@/lib/avatar";
 import type { AvatarSettings } from "@/lib/settings";
 
 const COLORS = ["#1d4ed8", "#0f766e", "#7c3aed", "#be123c", "#b45309", "#334155"];
+
+type Slot = "main" | "talking" | "idleVideo" | "talkingVideo";
+
+/** پیش از بارگذاری: آیا همین مرورگر ویدئو را پخش می‌کند؟ (کدک HEVC آیفون در بیشتر مرورگرها پخش نمی‌شود) */
+function checkVideo(file: File): Promise<string | null> {
+  if (file.size > AVATAR_VIDEO_MAX_BYTES) return Promise.resolve("حجم ویدئو باید کمتر از ۸ مگابایت باشد");
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement("video");
+    v.muted = true;
+    v.preload = "metadata";
+    const done = (msg: string | null) => {
+      clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      resolve(msg);
+    };
+    const timer = setTimeout(() => done("ویدئو باز نشد؛ با فرمت MP4 (کدک H.264) ذخیره کنید"), 10000);
+    v.onloadedmetadata = () => {
+      if (!v.videoWidth) return done("این فایل تصویر ندارد");
+      if (v.duration > 30) return done("کلیپ باید کوتاه باشد (۳ تا ۱۵ ثانیه)");
+      done(null);
+    };
+    v.onerror = () => done("این مرورگر ویدئو را پخش نمی‌کند؛ با فرمت MP4 (کدک H.264) یا WebM ذخیره کنید");
+    v.src = url;
+  });
+}
 
 /** بخش «آواتار دستیار» در فرم تنظیمات؛ فیلدها با همان فرم ذخیره می‌شوند و تصویرها جدا بارگذاری می‌شوند */
 export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettings; origin: string }) {
@@ -22,17 +48,8 @@ export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettin
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const image = avatar.imageId ? `/api/avatar/${avatar.imageId}` : null;
-  const talkingImage = image && avatar.talkingImageId ? `/api/avatar/${avatar.talkingImageId}` : null;
-  const view: AvatarView = {
-    enabled,
-    style: style === "image" && image ? "image" : "builtin",
-    name,
-    character,
-    color,
-    image,
-    talkingImage,
-  };
+  const view = toAvatarView({ ...avatar, enabled, style, name, character, color });
+  const { image, talkingImage, idleVideo, talkingVideo } = view;
 
   function demo(state: AvatarState) {
     if (timer.current) clearTimeout(timer.current);
@@ -46,18 +63,23 @@ export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettin
     return 0.35 + 0.3 * Math.sin(t / 47) + 0.2 * Math.sin(t / 83);
   };
 
-  async function upload(slot: "main" | "talking", file: File | undefined) {
+  async function upload(slot: Slot, file: File | undefined) {
     if (!file) return;
     setError("");
     setBusy(slot);
     try {
+      if (slot === "idleVideo" || slot === "talkingVideo") {
+        const problem = await checkVideo(file);
+        if (problem) throw new Error(problem);
+      }
       const form = new FormData();
       form.set("slot", slot);
       form.set("file", file);
       const res = await fetch("/api/admin/avatar", { method: "POST", body: form });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? "بارگذاری ناموفق بود");
-      if (slot === "main") setStyle("image");
+      if (slot === "main" && style === "builtin") setStyle("image");
+      if (slot === "idleVideo") setStyle("video");
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "بارگذاری ناموفق بود");
@@ -66,13 +88,14 @@ export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettin
     }
   }
 
-  async function remove(slot: "main" | "talking") {
+  async function remove(slot: Slot) {
     setError("");
     setBusy(slot);
     try {
       const res = await fetch(`/api/admin/avatar?slot=${slot}`, { method: "DELETE" });
       if (!res.ok) throw new Error("حذف ناموفق بود");
-      if (slot === "main") setStyle("builtin");
+      if (slot === "main" && style === "image") setStyle("builtin");
+      if (slot === "idleVideo" && style === "video") setStyle(avatar.imageId ? "image" : "builtin");
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "حذف ناموفق بود");
@@ -137,6 +160,10 @@ export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettin
               <input type="radio" name="avatarStyle" value="image" checked={style === "image"} onChange={() => setStyle("image")} />
               تصویر دلخواه
             </label>
+            <label className="flex items-center gap-1">
+              <input type="radio" name="avatarStyle" value="video" checked={style === "video"} onChange={() => setStyle("video")} />
+              ویدئوی واقعی
+            </label>
           </div>
 
           {style === "builtin" ? (
@@ -151,11 +178,47 @@ export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettin
                 آقا
               </label>
             </div>
+          ) : style === "video" ? (
+            <>
+              <input type="hidden" name="avatarCharacter" value={character} />
+              <div className="grid gap-3 md:grid-cols-2">
+                <MediaSlot
+                  video
+                  title="ویدئوی حالت عادی"
+                  hint="۳ تا ۱۰ ثانیه، ساکت و لبخند، پلک و حرکت کم سر"
+                  url={idleVideo}
+                  busy={busy === "idleVideo"}
+                  onPick={(f) => upload("idleVideo", f)}
+                  onRemove={() => remove("idleVideo")}
+                />
+                <MediaSlot
+                  video
+                  title="ویدئوی در حال صحبت"
+                  hint="همان قاب و نور، در حال حرف زدن عادی"
+                  url={talkingVideo}
+                  busy={busy === "talkingVideo"}
+                  disabled={!idleVideo}
+                  onPick={(f) => upload("talkingVideo", f)}
+                  onRemove={() => remove("talkingVideo")}
+                />
+                <MediaSlot
+                  title="تصویر ثابت (اختیاری)"
+                  hint="تا ویدئو بارگذاری شود یا اگر گوشی پخش خودکار را ببندد"
+                  url={image}
+                  busy={busy === "main"}
+                  onPick={(f) => upload("main", f)}
+                  onRemove={() => remove("main")}
+                />
+              </div>
+              <p className="rounded-lg bg-amber-50 p-3 text-xs leading-6 text-amber-800">
+                چهره‌ی هر شخص واقعی فقط با رضایت کتبی خودش. هر دو کلیپ را پشت سر هم با یک قاب، یک نور و پس‌زمینه‌ی ساده بگیرید؛ MP4 با کدک H.264 (یا WebM)، عمودی ۴:۵ یا مربعی، کمتر از ۸ مگابایت. روی آواتار همیشه برچسب «دستیار هوشمند» دیده می‌شود. راهنما: docs/avatar.md
+              </p>
+            </>
           ) : (
             <>
               <input type="hidden" name="avatarCharacter" value={character} />
               <div className="grid gap-3 md:grid-cols-2">
-                <ImageSlot
+                <MediaSlot
                   title="تصویر اصلی"
                   hint="مربعی، دست‌کم ۴۰۰×۴۰۰، صورت در وسط"
                   url={image}
@@ -163,7 +226,7 @@ export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettin
                   onPick={(f) => upload("main", f)}
                   onRemove={() => remove("main")}
                 />
-                <ImageSlot
+                <MediaSlot
                   title="تصویر دهان باز (اختیاری)"
                   hint="همان تصویر با دهان باز؛ برای حرکت لب هنگام صحبت"
                   url={talkingImage}
@@ -213,12 +276,13 @@ export function AvatarSettingsSection({ avatar, origin }: { avatar: AvatarSettin
   );
 }
 
-function ImageSlot({
+function MediaSlot({
   title,
   hint,
   url,
   busy,
   disabled,
+  video,
   onPick,
   onRemove,
 }: {
@@ -227,15 +291,21 @@ function ImageSlot({
   url: string | null;
   busy: boolean;
   disabled?: boolean;
+  video?: boolean;
   onPick: (f: File | undefined) => void;
   onRemove: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <div className={`flex items-center gap-3 rounded-xl border border-gray-200 p-3 ${disabled ? "opacity-50" : ""}`}>
-      <div className="h-16 w-16 shrink-0 overflow-hidden rounded-full bg-gray-100">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        {url && <img src={url} alt="" className="h-full w-full object-cover" />}
+      <div className={`h-16 w-16 shrink-0 overflow-hidden bg-gray-100 ${video ? "rounded-xl" : "rounded-full"}`}>
+        {url &&
+          (video ? (
+            <video src={url} className="h-full w-full object-cover" autoPlay muted loop playsInline preload="metadata" aria-hidden />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={url} alt="" className="h-full w-full object-cover" />
+          ))}
       </div>
       <div className="min-w-0 flex-1 text-sm">
         <div className="font-medium">{title}</div>
@@ -244,7 +314,7 @@ function ImageSlot({
           <input
             ref={input}
             type="file"
-            accept="image/png,image/jpeg,image/webp"
+            accept={video ? "video/mp4,video/webm" : "image/png,image/jpeg,image/webp"}
             className="hidden"
             onChange={(e) => {
               onPick(e.target.files?.[0]);
@@ -252,7 +322,7 @@ function ImageSlot({
             }}
           />
           <button type="button" disabled={disabled || busy} className="btn-ghost !px-2 !py-1 text-xs" onClick={() => input.current?.click()}>
-            {busy ? "…" : url ? "تعویض" : "انتخاب تصویر"}
+            {busy ? "…" : url ? "تعویض" : video ? "انتخاب ویدئو" : "انتخاب تصویر"}
           </button>
           {url && (
             <button type="button" disabled={busy} className="text-xs text-red-600" onClick={onRemove}>

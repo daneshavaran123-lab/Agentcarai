@@ -192,9 +192,10 @@ export function mockChat(messages: ChatMessage[]): string {
 
   const phone = text.match(/(?:\+?98|0)?9\d{9}/)?.[0];
   if (phone) {
-    const name = text
-      .match(/(?:اسمم|اسم من|نامم)\s+([آ-ی]{2,}(?:\s[آ-ی]{2,})?)/)?.[1]
-      ?.replace(/\s*(هست|هستم|است|ه)$/, "");
+    const name = (
+      text.match(/(?:اسمم|اسم من|نامم)\s+([آ-ی]{2,}(?:\s[آ-ی]{2,})?)/)?.[1] ??
+      text.match(/(?:^|\s)من\s+([آ-ی]{2,}(?:\s[آ-ی]{2,})?)\s+هستم/)?.[1]
+    )?.replace(/\s*(هست|هستم|است|ه)$/, "");
     return tool("save_customer_info", { phone, ...(name ? { name } : {}) });
   }
 

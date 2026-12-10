@@ -1,0 +1,261 @@
+{
+  "id": "CarShopInvMatch0",
+  "name": "منشی — خبر رسیدن خودرو",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## خبر رسیدن خودروی مورد نظر\nبعد از بارگذاری اکسل، اگر خودروی تازه (یا ارزان‌شده) با درخواست ثبت‌شده‌ی مشتری جور شود، برنامه این وبهوک را صدا می‌زند.\n\nبه مشتری پیامک می‌رود و فروشنده هم باخبر می‌شود.",
+        "width": 460,
+        "height": 240
+      },
+      "id": "b5e0f2dd-41b2-559b-989d-013edaec4c28",
+      "name": "راهنما",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "inventory-matched",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "c25d7880-bd5d-5c94-ac28-b4d6287b018d",
+      "name": "دریافت رویداد",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "876cc5a2-17e4-52f9-9a7e-6a317049096f"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.headers['x-webhook-secret'] }}",
+              "rightValue": "={{ $env.N8N_WEBHOOK_SECRET }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "id": "d034d9ba-d3a4-5fe2-865d-1c473f52cf8b"
+            },
+            {
+              "leftValue": "={{ $env.N8N_WEBHOOK_SECRET }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "id": "5d76d286-2220-5d85-abf6-318d6ef9b5d7"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "fe7be11f-0e91-596c-b8df-671af6296497",
+      "name": "رمز وبهوک درست است؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const fa = (s) => String(s ?? '').replace(/\\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);\n// ورودی: رویداد inventory-matched بعد از بارگذاری اکسل موجودی\nconst body = $input.first().json.body || {};\nconst shop = body.shop || {};\nconst out = [];\nfor (const m of body.matches || []) {\n  const cars = (m.cars || []).slice(0, 2);\n  if (!m.customer_phone || !cars.length) continue;\n  const list = cars.map((c) => `${c.title}${c.year ? ' مدل ' + fa(c.year) : ''} — ${c.price_text}`).join('\\n');\n  out.push({\n    kind: 'inventory_match',\n    to: m.customer_phone,\n    call_id: '',\n    message: `${m.customer_name ? m.customer_name + ' عزیز' : 'مشتری گرامی'}، خودرویی مطابق درخواست شما در ${shop.name} موجود شد:\\n${list}\\nبرای هماهنگی بازدید: ${fa(shop.salesPhone || shop.phone)}`,\n  });\n}\nif (shop.salesPhone && out.length) {\n  out.push({\n    kind: 'salesperson_alert',\n    to: shop.salesPhone,\n    call_id: '',\n    message: `موجودی جدید با درخواست ${fa(out.length)} مشتری جور شد و به آن‌ها پیامک رفت. فهرست: پنل ← درخواست‌های خرید.`,\n  });\n}\nreturn out.map((json) => ({ json }));\n"
+      },
+      "id": "4e65f2c3-a03f-59a2-8ecc-f0785ae65dda",
+      "name": "ساخت پیامک",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $env.KAVENEGAR_API_KEY }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "id": "340a54ad-6fa3-5b70-bbee-0e26b505e8da"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3f45f472-6c45-5472-96c0-b2dc619bfa14",
+      "name": "سرویس پیامک تنظیم شده؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SMS_API_BASE || 'https://api.kavenegar.com/v1') + '/' + $env.KAVENEGAR_API_KEY + '/sms/send.json' }}",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "receptor",
+              "value": "={{ $json.to }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $json.message }}"
+            },
+            {
+              "name": "sender",
+              "value": "={{ $env.KAVENEGAR_SENDER || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "9d0b3542-4fb8-548a-911b-68d0fa36b359",
+      "name": "ارسال پیامک",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        -100
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (kind, channel, recipient, message, status, provider_response, call_id)\nVALUES ($1, 'sms', $2, $3, $4, $5::jsonb, NULLIF($6, '')::uuid);",
+        "options": {
+          "queryReplacement": "={{ [ $('ساخت پیامک').item.json.kind, $('ساخت پیامک').item.json.to, $('ساخت پیامک').item.json.message, $json.error ? 'failed' : ($json.return ? ($json.return.status == 200 ? 'sent' : 'failed') : 'dry_run'), JSON.stringify($json.error ? { error: $json.error } : ($json.return ? $json : {})), String($('ساخت پیامک').item.json.call_id || '') ] }}"
+        }
+      },
+      "id": "e0cc8372-40a1-599a-8976-d65fd5089367",
+      "name": "ثبت در گزارش پیامک‌ها",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1180,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "CarShopPgCred001",
+          "name": "پایگاه داده نمایشگاه"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "دریافت رویداد": {
+      "main": [
+        [
+          {
+            "node": "رمز وبهوک درست است؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "رمز وبهوک درست است؟": {
+      "main": [
+        [
+          {
+            "node": "ساخت پیامک",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ساخت پیامک": {
+      "main": [
+        [
+          {
+            "node": "سرویس پیامک تنظیم شده؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "سرویس پیامک تنظیم شده؟": {
+      "main": [
+        [
+          {
+            "node": "ارسال پیامک",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ثبت در گزارش پیامک‌ها",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ارسال پیامک": {
+      "main": [
+        [
+          {
+            "node": "ثبت در گزارش پیامک‌ها",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Tehran",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}

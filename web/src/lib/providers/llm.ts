@@ -4,6 +4,7 @@
 // برای تست بدون کلید: LLM_PROVIDER=mock
 
 import { mockChat } from "../agent/mock";
+import { authHeaders, env } from "./http";
 
 export type ToolCall = { id: string; name: string; arguments: string };
 
@@ -34,10 +35,6 @@ export interface LlmProvider {
   chat(req: ChatRequest): Promise<ChatResponse>;
 }
 
-function env(name: string, fallback = ""): string {
-  return process.env[name]?.trim() || fallback;
-}
-
 class OpenAICompatibleProvider implements LlmProvider {
   name = "openai-compatible";
   toolMode: "native" | "json";
@@ -49,8 +46,7 @@ class OpenAICompatibleProvider implements LlmProvider {
     const baseUrl = env("LLM_BASE_URL").replace(/\/+$/, "");
     if (!baseUrl) throw new Error("LLM_BASE_URL تنظیم نشده است");
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    const key = env("LLM_API_KEY");
-    if (key) headers[env("LLM_AUTH_HEADER", "Authorization")] = `${env("LLM_AUTH_PREFIX", "Bearer ")}${key}`;
+    Object.assign(headers, authHeaders("LLM_"));
 
     const messages = req.messages.map((m) => {
       if (m.role === "assistant" && m.tool_calls?.length) {

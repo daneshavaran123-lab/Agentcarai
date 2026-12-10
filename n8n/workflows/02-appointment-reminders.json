@@ -1,0 +1,264 @@
+{
+  "id": "CarShopReminders",
+  "name": "منشی — یادآوری وقت بازدید",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## یادآوری وقت بازدید\nهر ۳۰ دقیقه (۸ صبح تا ۸ شب) وقت‌هایی که بین ۴۵ دقیقه تا ۳ ساعت دیگر هستند را پیدا می‌کند و به مشتری پیامک یادآوری می‌دهد.\n\nبرای هر وقت فقط یک بار (ستون reminder_sent_at).",
+        "width": 460,
+        "height": 240
+      },
+      "id": "bc8d4f91-9d1e-5b9a-8244-8e1eb745a852",
+      "name": "راهنما",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/30 8-20 * * *"
+            }
+          ]
+        }
+      },
+      "id": "72619439-a8fe-5bf8-a7e4-8e6450a6a055",
+      "name": "هر ۳۰ دقیقه",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "77452c1c-8947-5aae-9045-3840ed339a9a",
+      "name": "اجرای دستی",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT a.id, a.kind, COALESCE(a.call_id::text, '') AS call_id, cu.name, cu.phone,\n       to_char(a.scheduled_at AT TIME ZONE 'Asia/Tehran', 'HH24:MI') AS time,\n       s.value->>'name' AS shop_name, s.value->>'address' AS shop_address, s.value->>'phone' AS shop_phone\n  FROM appointments a\n  JOIN customers cu ON cu.id = a.customer_id\n  LEFT JOIN settings s ON s.key = 'shop'\n WHERE a.status IN ('scheduled', 'confirmed')\n   AND a.reminder_sent_at IS NULL\n   AND cu.phone IS NOT NULL\n   AND a.scheduled_at BETWEEN now() + interval '45 minutes' AND now() + interval '3 hours'\n   AND a.created_at < now() - interval '30 minutes'\n ORDER BY a.scheduled_at\n LIMIT 50;",
+        "options": {}
+      },
+      "id": "f3268dae-a064-5e27-ad59-f62b878bea10",
+      "name": "وقت‌های نزدیک",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "CarShopPgCred001",
+          "name": "پایگاه داده نمایشگاه"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// یادآوری چند ساعت قبل از وقت بازدید\nconst KIND = { visit: 'بازدید', test_drive: 'تست‌درایو', inspection: 'کارشناسی خودرو' };\nconst fa = (s) => String(s ?? '').replace(/\\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);\nreturn $input.all()\n  .filter(({ json: a }) => a.id && a.phone)\n  .map(({ json: a }) => ({\n    json: {\n      kind: 'appointment_reminder',\n      appointment_id: String(a.id),\n      to: a.phone,\n      call_id: a.call_id || '',\n      message: `${a.name ? a.name + ' عزیز' : 'مشتری گرامی'}، یادآوری: امروز ساعت ${fa(a.time)} وقت ${KIND[a.kind] || 'بازدید'} شما در ${a.shop_name} است.\\nآدرس: ${a.shop_address}\\nتلفن: ${fa(a.shop_phone)}`,\n    },\n  }));\n"
+      },
+      "id": "4020ec16-d1ff-57ce-b7b1-9a8bf148d0c3",
+      "name": "ساخت پیامک",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $env.KAVENEGAR_API_KEY }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "id": "913e1e29-f9e8-53be-9058-3bbfc44999a8"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0bf9c10d-36ab-5613-bb93-ea2106c73c11",
+      "name": "سرویس پیامک تنظیم شده؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SMS_API_BASE || 'https://api.kavenegar.com/v1') + '/' + $env.KAVENEGAR_API_KEY + '/sms/send.json' }}",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "receptor",
+              "value": "={{ $json.to }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $json.message }}"
+            },
+            {
+              "name": "sender",
+              "value": "={{ $env.KAVENEGAR_SENDER || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "7c446d30-26e4-5533-822e-8017ed461ead",
+      "name": "ارسال پیامک",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        -100
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH done AS (UPDATE appointments SET reminder_sent_at = now() WHERE id = $7::bigint)\nINSERT INTO notifications (kind, channel, recipient, message, status, provider_response, call_id)\nVALUES ($1, 'sms', $2, $3, $4, $5::jsonb, NULLIF($6, '')::uuid);",
+        "options": {
+          "queryReplacement": "={{ [ $('ساخت پیامک').item.json.kind, $('ساخت پیامک').item.json.to, $('ساخت پیامک').item.json.message, $json.error ? 'failed' : ($json.return ? ($json.return.status == 200 ? 'sent' : 'failed') : 'dry_run'), JSON.stringify($json.error ? { error: $json.error } : ($json.return ? $json : {})), String($('ساخت پیامک').item.json.call_id || ''), $('ساخت پیامک').item.json.appointment_id ] }}"
+        }
+      },
+      "id": "7e432593-9a59-5d37-9da6-97e7ef44949f",
+      "name": "ثبت در گزارش پیامک‌ها",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1180,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "CarShopPgCred001",
+          "name": "پایگاه داده نمایشگاه"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "هر ۳۰ دقیقه": {
+      "main": [
+        [
+          {
+            "node": "وقت‌های نزدیک",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "اجرای دستی": {
+      "main": [
+        [
+          {
+            "node": "وقت‌های نزدیک",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "وقت‌های نزدیک": {
+      "main": [
+        [
+          {
+            "node": "ساخت پیامک",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ساخت پیامک": {
+      "main": [
+        [
+          {
+            "node": "سرویس پیامک تنظیم شده؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "سرویس پیامک تنظیم شده؟": {
+      "main": [
+        [
+          {
+            "node": "ارسال پیامک",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ثبت در گزارش پیامک‌ها",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ارسال پیامک": {
+      "main": [
+        [
+          {
+            "node": "ثبت در گزارش پیامک‌ها",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Tehran",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}

@@ -1,7 +1,9 @@
 // موتور مکالمه: شروع تماس، هر نوبت گفتگو، پایان تماس و خلاصه‌سازی
 
 import { q, q1 } from "../db";
-import { cleanForSpeech, normalizePhone } from "../persian";
+import { cleanForSpeech, normalizePhone, toFaDigits } from "../persian";
+import { jalaliDate, tehranParts } from "../calendar";
+import { APPT_KIND, INTEREST, OUTCOME } from "../labels";
 import { getAgentSettings, getShop } from "../settings";
 import { getLlm, type ChatMessage } from "../providers/llm";
 import { notifyN8n } from "../n8n";
@@ -342,9 +344,24 @@ async function notifyCallEnded(callId: string) {
     q("SELECT * FROM car_requests WHERE call_id = $1", [callId]),
     getShop(),
   ]);
+  // متن آماده‌ی فارسی تا n8n نیازی به تبدیل تاریخ نداشته باشد
+  const callRow = call as Record<string, unknown> | null;
+  const callOut = callRow && {
+    ...callRow,
+    outcome_fa: OUTCOME[String(callRow.outcome)] ?? null,
+    interest_fa: INTEREST[String(callRow.interest_level)] ?? null,
+  };
+  const appointmentsOut = (appointments as Record<string, unknown>[]).map((a) => {
+    const at = new Date(a.scheduled_at as string);
+    return {
+      ...a,
+      kind_fa: APPT_KIND[String(a.kind)] ?? String(a.kind),
+      when_fa: `${jalaliDate(at, false)} ساعت ${toFaDigits(tehranParts(at).time)}`,
+    };
+  });
   await notifyN8n("call-ended", {
-    call,
-    appointments,
+    call: callOut,
+    appointments: appointmentsOut,
     callbacks,
     sellRequests,
     carRequests,

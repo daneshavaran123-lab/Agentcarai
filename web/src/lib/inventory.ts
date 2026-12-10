@@ -4,7 +4,8 @@
 import crypto from "node:crypto";
 import ExcelJS from "exceljs";
 import { pool, q } from "./db";
-import { normalizeFa, toEnDigits } from "./persian";
+import { formatToman, normalizeFa, toEnDigits } from "./persian";
+import { getShop } from "./settings";
 import { notifyN8n } from "./n8n";
 
 type ColKey =
@@ -12,7 +13,7 @@ type ColKey =
   | "body_type" | "condition" | "body_status" | "price_toman" | "negotiable" | "installment" | "status" | "description";
 
 export const COLUMNS: { key: ColKey; header: string; aliases: string[]; width: number; options?: string[] }[] = [
-  { key: "code", header: "کد", aliases: ["کد", "کد خودرو", "code", "id", "ردیف"], width: 10 },
+  { key: "code", header: "کد", aliases: ["کد", "کد خودرو", "code", "id"], width: 10 },
   { key: "brand", header: "برند", aliases: ["برند", "شرکت", "سازنده", "خودروساز", "brand", "make"], width: 14 },
   { key: "model", header: "مدل", aliases: ["مدل", "نام خودرو", "خودرو", "model"], width: 16 },
   { key: "trim", header: "تیپ", aliases: ["تیپ", "نسخه", "trim"], width: 16 },
@@ -333,15 +334,38 @@ export async function matchRequests(carIds: number[]): Promise<number> {
       [m.request_id, m.car_ids],
     );
   }
-  const details = await q(
-    `SELECT r.id, r.budget_min, r.budget_max, r.brand, r.model, cu.name AS customer_name, cu.phone AS customer_phone,
-            (SELECT json_agg(json_build_object('code', c.code, 'title', c.brand || ' ' || c.model || COALESCE(' ' || c.trim, ''),
-                     'year', c.year, 'price_toman', c.price_toman))
-               FROM cars c WHERE c.id = ANY($2::bigint[])) AS cars
+  // هر مشتری فقط یک پیام بگیرد، حتی اگر چند درخواست باز داشته باشد
+  const reqs = await q<{ id: number; customer_id: number; customer_name: string | null; customer_phone: string | null }>(
+    `SELECT r.id, r.customer_id, cu.name AS customer_name, cu.phone AS customer_phone
        FROM car_requests r JOIN customers cu ON cu.id = r.customer_id WHERE r.id = ANY($1::bigint[])`,
-    [matches.map((m) => m.request_id), carIds],
+    [matches.map((m) => m.request_id)],
   );
-  await notifyN8n("inventory-matched", { matches: details });
+  const cars = await q<{ id: number; code: string; title: string; year: number | null; price_toman: number }>(
+    `SELECT id, code, brand || ' ' || model || COALESCE(' ' || trim, '') AS title, year, price_toman
+       FROM cars WHERE id = ANY($1::bigint[]) ORDER BY price_toman`,
+    [carIds],
+  );
+  const carIdsByRequest = new Map(matches.map((m) => [m.request_id, m.car_ids]));
+  const byCustomer = new Map<number, { customer_name: string | null; customer_phone: string | null; request_ids: number[]; carIds: Set<number> }>();
+  for (const r of reqs) {
+    const entry = byCustomer.get(r.customer_id) ?? { customer_name: r.customer_name, customer_phone: r.customer_phone, request_ids: [], carIds: new Set<number>() };
+    entry.request_ids.push(r.id);
+    for (const id of carIdsByRequest.get(r.id) ?? []) entry.carIds.add(Number(id));
+    byCustomer.set(r.customer_id, entry);
+  }
+  const shop = await getShop();
+  await notifyN8n("inventory-matched", {
+    matches: [...byCustomer.entries()].map(([customer_id, e]) => ({
+      customer_id,
+      customer_name: e.customer_name,
+      customer_phone: e.customer_phone,
+      request_ids: e.request_ids,
+      cars: cars
+        .filter((c) => e.carIds.has(c.id))
+        .map((c) => ({ code: c.code, title: c.title, year: c.year, price_toman: c.price_toman, price_text: formatToman(c.price_toman) })),
+    })),
+    shop: { name: shop.name, address: shop.address, phone: shop.phone, salesPhone: shop.salesPhone },
+  });
   return matches.length;
 }
 

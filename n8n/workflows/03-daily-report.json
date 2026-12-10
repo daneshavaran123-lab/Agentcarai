@@ -1,0 +1,264 @@
+{
+  "id": "CarShopDailyRpt0",
+  "name": "منشی — گزارش روزانه",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## گزارش روزانه به مدیر\nهر شب ساعت ۲۰:۳۰ خلاصه‌ی کار منشی را به شماره‌ی «مدیر» (پنل ← تنظیمات) پیامک می‌کند.",
+        "width": 440,
+        "height": 200
+      },
+      "id": "412fe58f-2f9a-55dc-bb7f-d437f974592d",
+      "name": "راهنما",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -280
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 20 * * *"
+            }
+          ]
+        }
+      },
+      "id": "5c0432a3-a1d4-5b45-9c00-4ed08fa3768d",
+      "name": "هر شب ۲۰:۳۰",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "2d2acc50-6e1e-5350-b6cf-ead53fb20e3a",
+      "name": "اجرای دستی",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH d AS (SELECT (now() AT TIME ZONE 'Asia/Tehran')::date AS today)\nSELECT\n  (SELECT count(*) FROM calls, d WHERE (started_at AT TIME ZONE 'Asia/Tehran')::date = d.today)::int AS calls,\n  (SELECT count(*) FROM calls, d WHERE (started_at AT TIME ZONE 'Asia/Tehran')::date = d.today AND interest_level = 'hot')::int AS hot,\n  (SELECT count(*) FROM appointments, d WHERE (created_at AT TIME ZONE 'Asia/Tehran')::date = d.today)::int AS booked,\n  (SELECT count(*) FROM appointments, d WHERE (scheduled_at AT TIME ZONE 'Asia/Tehran')::date = d.today + 1\n      AND status IN ('scheduled', 'confirmed'))::int AS tomorrow,\n  (SELECT count(*) FROM car_requests, d WHERE (created_at AT TIME ZONE 'Asia/Tehran')::date = d.today)::int AS leads,\n  (SELECT count(*) FROM sell_requests, d WHERE (created_at AT TIME ZONE 'Asia/Tehran')::date = d.today)::int AS sells,\n  (SELECT count(*) FROM callback_requests WHERE status = 'open')::int AS open_callbacks,\n  (SELECT value->>'managerPhone' FROM settings WHERE key = 'shop') AS manager_phone,\n  (SELECT value->>'name' FROM settings WHERE key = 'shop') AS shop_name;",
+        "options": {}
+      },
+      "id": "c7ce6a3e-f72b-52ea-b831-334aea50c8a8",
+      "name": "آمار امروز",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "CarShopPgCred001",
+          "name": "پایگاه داده نمایشگاه"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const fa = (s) => String(s ?? '').replace(/\\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);\nconst r = $input.first().json;\n// شماره‌ی مدیر در پنل → تنظیمات\nif (!r.manager_phone) return [];\nconst lines = [\n  `گزارش امروز ${r.shop_name}`,\n  `تماس‌ها: ${fa(r.calls)} (مشتری داغ: ${fa(r.hot)})`,\n  `وقت‌های ثبت‌شده امروز: ${fa(r.booked)}`,\n  `وقت‌های فردا: ${fa(r.tomorrow)}`,\n  `درخواست خرید جدید: ${fa(r.leads)}`,\n  `فروش/معاوضه: ${fa(r.sells)}`,\n  `منتظر تماس فروشنده: ${fa(r.open_callbacks)}`,\n];\nreturn [{ json: { kind: 'daily_report', to: r.manager_phone, call_id: '', message: lines.join('\\n') } }];\n"
+      },
+      "id": "7e499eb7-d078-582e-a8ec-a1c44d8f23dc",
+      "name": "ساخت پیامک",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $env.KAVENEGAR_API_KEY }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "id": "2d69eccb-08ee-5bdc-bdc6-cc4b6994f96d"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "08d342fc-6c21-5129-9898-7b00bd114e66",
+      "name": "سرویس پیامک تنظیم شده؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SMS_API_BASE || 'https://api.kavenegar.com/v1') + '/' + $env.KAVENEGAR_API_KEY + '/sms/send.json' }}",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "receptor",
+              "value": "={{ $json.to }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $json.message }}"
+            },
+            {
+              "name": "sender",
+              "value": "={{ $env.KAVENEGAR_SENDER || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "2ab00c42-784b-5fca-bc2e-f2848ebb0392",
+      "name": "ارسال پیامک",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        -100
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (kind, channel, recipient, message, status, provider_response, call_id)\nVALUES ($1, 'sms', $2, $3, $4, $5::jsonb, NULLIF($6, '')::uuid);",
+        "options": {
+          "queryReplacement": "={{ [ $('ساخت پیامک').item.json.kind, $('ساخت پیامک').item.json.to, $('ساخت پیامک').item.json.message, $json.error ? 'failed' : ($json.return ? ($json.return.status == 200 ? 'sent' : 'failed') : 'dry_run'), JSON.stringify($json.error ? { error: $json.error } : ($json.return ? $json : {})), String($('ساخت پیامک').item.json.call_id || '') ] }}"
+        }
+      },
+      "id": "4439eedc-62d3-5dcd-bb3a-bfd44d51c88c",
+      "name": "ثبت در گزارش پیامک‌ها",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1180,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "CarShopPgCred001",
+          "name": "پایگاه داده نمایشگاه"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "هر شب ۲۰:۳۰": {
+      "main": [
+        [
+          {
+            "node": "آمار امروز",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "اجرای دستی": {
+      "main": [
+        [
+          {
+            "node": "آمار امروز",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "آمار امروز": {
+      "main": [
+        [
+          {
+            "node": "ساخت پیامک",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ساخت پیامک": {
+      "main": [
+        [
+          {
+            "node": "سرویس پیامک تنظیم شده؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "سرویس پیامک تنظیم شده؟": {
+      "main": [
+        [
+          {
+            "node": "ارسال پیامک",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ثبت در گزارش پیامک‌ها",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ارسال پیامک": {
+      "main": [
+        [
+          {
+            "node": "ثبت در گزارش پیامک‌ها",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Tehran",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}

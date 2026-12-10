@@ -1,0 +1,261 @@
+{
+  "id": "CarShopCallEnded",
+  "name": "منشی — پیامک بعد از تماس",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## پیامک بعد از تماس\nبرنامه بعد از پایان هر تماس این وبهوک را صدا می‌زند.\n\n- تأیید وقت بازدید/تست‌درایو برای مشتری\n- خبر به فروشنده (شماره‌ی «فروشنده» در تنظیمات پنل) برای وقت‌ها، درخواست تماس، فروش/معاوضه و مشتری داغ\n- ثبت همه‌ی پیامک‌ها در جدول notifications\n\nاگر KAVENEGAR_API_KEY خالی باشد پیامکی ارسال نمی‌شود و فقط با وضعیت dry_run ثبت می‌شود.",
+        "width": 460,
+        "height": 280
+      },
+      "id": "9758c27e-577c-5a9d-b2e3-fce913f72f8c",
+      "name": "راهنما",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -340
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "call-ended",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "0b611bf8-e7e8-58f0-9deb-818e59ec8f77",
+      "name": "دریافت رویداد",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "3c0ac3ed-0d06-568d-ab14-5b17fd070410"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.headers['x-webhook-secret'] }}",
+              "rightValue": "={{ $env.N8N_WEBHOOK_SECRET }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "id": "dc4ad4b7-010b-5b5d-b16d-26191e0a68d9"
+            },
+            {
+              "leftValue": "={{ $env.N8N_WEBHOOK_SECRET }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "id": "4594aeb0-6e95-529f-b808-0c2f133c24af"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d7a85d47-d08d-5f3b-b02e-e72c5ed4c782",
+      "name": "رمز وبهوک درست است؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// متن پیامک‌ها را همین‌جا می‌توانید تغییر دهید.\n// ورودی: رویداد call-ended از برنامه (اطلاعات تماس، وقت‌ها، درخواست‌ها و مشخصات نمایشگاه)\nconst body = $input.first().json.body || {};\nconst call = body.call || {};\nconst shop = body.shop || {};\nconst appointments = body.appointments || [];\nconst callbacks = body.callbacks || [];\nconst sells = body.sellRequests || [];\nconst out = [];\nconst fa = (s) => String(s ?? '').replace(/\\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);\nconst dear = call.customer_name ? `${call.customer_name} عزیز` : 'مشتری گرامی';\n\n// ۱) تأیید وقت برای مشتری\nif (call.customer_phone) {\n  for (const a of appointments) {\n    const car = a.car_title ? ` (${a.car_title})` : '';\n    out.push({\n      kind: 'appointment_confirm',\n      to: call.customer_phone,\n      call_id: call.id,\n      message: `${dear}، وقت ${a.kind_fa}${car} شما در ${shop.name} برای ${a.when_fa} ثبت شد.\\nآدرس: ${shop.address}\\nتلفن: ${fa(shop.phone)}`,\n    });\n  }\n}\n\n// ۲) خبر دادن به فروشنده برای مشتری‌های مهم\nconst important = appointments.length || callbacks.length || sells.length || call.interest_level === 'hot';\nif (shop.salesPhone && important) {\n  const lines = [\n    `تماس جدید — ${call.outcome_fa || ''}${call.interest_fa ? '، مشتری ' + call.interest_fa : ''}`,\n    `${call.customer_name || 'بی‌نام'} ${fa(call.customer_phone || call.caller_number || '')}`,\n  ];\n  for (const a of appointments) lines.push(`وقت ${a.kind_fa}: ${a.when_fa}`);\n  for (const c of callbacks) lines.push(`${c.priority === 'urgent' ? 'فوری! ' : ''}می‌خواهد با او تماس بگیرید: ${c.reason || ''}`);\n  for (const s of sells) lines.push(`${s.trade_in ? 'معاوضه' : 'فروش'} خودرو: ${[s.brand, s.model, s.year && fa(s.year)].filter(Boolean).join(' ')}`);\n  if (call.summary) lines.push(String(call.summary).slice(0, 220));\n  out.push({ kind: 'salesperson_alert', to: shop.salesPhone, call_id: call.id, message: lines.join('\\n') });\n}\n\nreturn out.map((json) => ({ json }));\n"
+      },
+      "id": "7336e37e-01d6-50fd-9af0-62668164a76c",
+      "name": "ساخت پیامک",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $env.KAVENEGAR_API_KEY }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "id": "e2e8c7b7-0484-510d-853e-b23634fe7d3b"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "69aeae3b-19b1-5294-8f57-c9b0b1f21563",
+      "name": "سرویس پیامک تنظیم شده؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SMS_API_BASE || 'https://api.kavenegar.com/v1') + '/' + $env.KAVENEGAR_API_KEY + '/sms/send.json' }}",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "receptor",
+              "value": "={{ $json.to }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $json.message }}"
+            },
+            {
+              "name": "sender",
+              "value": "={{ $env.KAVENEGAR_SENDER || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "e80d9967-873f-5247-b69e-8978c9ea47bd",
+      "name": "ارسال پیامک",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        -100
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (kind, channel, recipient, message, status, provider_response, call_id)\nVALUES ($1, 'sms', $2, $3, $4, $5::jsonb, NULLIF($6, '')::uuid);",
+        "options": {
+          "queryReplacement": "={{ [ $('ساخت پیامک').item.json.kind, $('ساخت پیامک').item.json.to, $('ساخت پیامک').item.json.message, $json.error ? 'failed' : ($json.return ? ($json.return.status == 200 ? 'sent' : 'failed') : 'dry_run'), JSON.stringify($json.error ? { error: $json.error } : ($json.return ? $json : {})), String($('ساخت پیامک').item.json.call_id || '') ] }}"
+        }
+      },
+      "id": "e03f1738-09f8-5934-9b63-0a4ac651efbb",
+      "name": "ثبت در گزارش پیامک‌ها",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1180,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "CarShopPgCred001",
+          "name": "پایگاه داده نمایشگاه"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "دریافت رویداد": {
+      "main": [
+        [
+          {
+            "node": "رمز وبهوک درست است؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "رمز وبهوک درست است؟": {
+      "main": [
+        [
+          {
+            "node": "ساخت پیامک",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ساخت پیامک": {
+      "main": [
+        [
+          {
+            "node": "سرویس پیامک تنظیم شده؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "سرویس پیامک تنظیم شده؟": {
+      "main": [
+        [
+          {
+            "node": "ارسال پیامک",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ثبت در گزارش پیامک‌ها",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ارسال پیامک": {
+      "main": [
+        [
+          {
+            "node": "ثبت در گزارش پیامک‌ها",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Tehran",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}

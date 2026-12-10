@@ -18,9 +18,10 @@ export function authHeaders(prefix: string): Record<string, string> {
   const key = env(`${prefix}API_KEY`);
   if (!key) return {};
   const header = env(`${prefix}AUTH_HEADER`, "Authorization");
-  const p = process.env[`${prefix}AUTH_PREFIX`];
-  const valuePrefix = p !== undefined ? p : header.toLowerCase() === "authorization" ? "Bearer " : "";
-  return { [header]: `${valuePrefix}${key}` };
+  // پیش‌فرض: «Bearer» فقط برای هدر Authorization؛ برای بدون پیشوند مقدار خالی بگذارید
+  const raw = process.env[`${prefix}AUTH_PREFIX`];
+  const valuePrefix = raw !== undefined ? raw.trim() : header.toLowerCase() === "authorization" ? "Bearer" : "";
+  return { [header]: valuePrefix ? `${valuePrefix} ${key}` : key };
 }
 
 /** فیلدهای اضافه به صورت JSON در متغیر محیطی، مثل {"model":"default","language":"fa"} */

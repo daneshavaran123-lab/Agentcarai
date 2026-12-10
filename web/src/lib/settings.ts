@@ -45,7 +45,7 @@ export const DEFAULT_SHOP: ShopSettings = {
 };
 
 export const DEFAULT_AGENT: AgentSettings = {
-  greeting: "سلام، وقتتون بخیر. {shop}، من {assistant} هستم. چطور می‌تونم کمکتون کنم؟",
+  greeting: "سلام، وقتتون بخیر، {shop}. {assistant} هستم، بفرمایید.",
   extraInstructions: "",
 };
 

@@ -105,7 +105,13 @@ export function normalizePhone(raw: string | null | undefined): string | null {
 /** شماره را برای تکرار با صدا گروه‌بندی می‌کند: «صفر نهصد و دوازده، سیصد و چهل و پنج، ...» */
 export function phoneToWords(phone: string): string {
   const d = toEnDigits(phone).replace(/\D/g, "");
-  const groups = d.length === 11 ? [d.slice(0, 4), d.slice(4, 7), d.slice(7, 9), d.slice(9)] : d.match(/.{1,3}/g) ?? [];
+  // موبایل: ۰۹۱۵ ۱۲۳ ۴۵ ۶۷ · ثابت: ۰۵۱ ۳۸ ۴۰ ۰۰ ۰۰ (کد شهر، بعد دوتا دوتا)
+  const groups =
+    d.length === 11 && d.startsWith("09")
+      ? [d.slice(0, 4), d.slice(4, 7), d.slice(7, 9), d.slice(9)]
+      : d.length === 11
+        ? [d.slice(0, 3), ...(d.slice(3).match(/.{2}/g) ?? [])]
+        : d.match(/.{1,3}/g) ?? [];
   return groups
     .map((g) => {
       const lead = g.match(/^0+/)?.[0].length ?? 0;

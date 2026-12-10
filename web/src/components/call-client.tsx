@@ -55,6 +55,65 @@ function inAppBrowser(): InApp {
   return null;
 }
 
+/** اگر لینک بدون ?source= باز شده، از مرورگر داخل برنامه یا صفحه‌ی قبلی حدس زده می‌شود */
+function guessSource(inApp: InApp): string | null {
+  if (inApp === "instagram" || /(^|\.)instagram\.com$/.test(referrerHost())) return "instagram";
+  if (/Telegram/i.test(navigator.userAgent) || /(^|\.)t\.me$/.test(referrerHost())) return "telegram";
+  return null;
+}
+
+function referrerHost(): string {
+  try {
+    return document.referrer ? new URL(document.referrer).hostname : "";
+  } catch {
+    return "";
+  }
+}
+
+type Platform = "android" | "ios" | "other";
+function platform(): Platform {
+  const ua = navigator.userAgent;
+  if (/Android/i.test(ua)) return "android";
+  if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "ios";
+  return "other";
+}
+
+/** نشانی همین صفحه (با محل آمدن مشتری) برای باز کردن در مرورگر اصلی گوشی */
+function pageUrl(source: string | null): URL {
+  const u = new URL(window.location.href);
+  if (source && !u.searchParams.get("source")) u.searchParams.set("source", source);
+  return u;
+}
+
+/** اندروید: لینکی که صفحه را در کروم باز می‌کند (اگر کروم نبود، همین‌جا باز می‌شود) */
+function chromeIntent(u: URL): string {
+  return `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=${u.protocol.replace(":", "")};package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(u.toString())};end`;
+}
+
+/** کپی متن؛ مرورگر داخل برنامه‌ها گاهی clipboard ندارد */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const el = document.createElement("textarea");
+    el.value = text;
+    el.setAttribute("readonly", "");
+    el.style.position = "fixed";
+    el.style.opacity = "0";
+    document.body.appendChild(el);
+    el.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    el.remove();
+    return ok;
+  }
+}
+
 /** آیا این مرورگر می‌تواند میکروفون بگیرد و صدا ضبط کند */
 function voiceSupported(): boolean {
   const w = window as unknown as { AudioContext?: unknown; webkitAudioContext?: unknown };
@@ -98,7 +157,15 @@ export function CallClient({
   const [bargeIn, setBargeIn] = useState(false);
   const [simTalking, setSimTalking] = useState(false);
   const [mode, setMode] = useState<Mode>("voice");
-  const [env, setEnv] = useState<{ inApp: InApp; voice: boolean }>({ inApp: null, voice: true });
+  const [env, setEnv] = useState<{ inApp: InApp; voice: boolean; platform: Platform; source: string | null }>({
+    inApp: null,
+    voice: true,
+    platform: "other",
+    source,
+  });
+  /** راهنمای میکروفون: داخل برنامه‌ها (باز کردن در مرورگر) یا اجازه‌ی رد‌شده */
+  const [micHelp, setMicHelp] = useState<null | "inapp" | "denied">(null);
+  const [copied, setCopied] = useState(false);
 
   const phaseRef = useRef<Phase>("idle");
   const callIdRef = useRef<string | null>(null);
@@ -133,9 +200,10 @@ export function CallClient({
 
   // فقط در مرورگر معلوم می‌شود (بعد از نخستین نمایش)
   useEffect(() => {
+    const inApp = inAppBrowser();
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setEnv({ inApp: inAppBrowser(), voice: voiceSupported() });
-  }, []);
+    setEnv({ inApp, voice: voiceSupported(), platform: platform(), source: source ?? guessSource(inApp) });
+  }, [source]);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
@@ -389,6 +457,13 @@ export function CallClient({
 
   async function startCall(m: Mode) {
     if (!config) return;
+    setMicHelp(null);
+    const socialApp = env.inApp === "instagram" || env.inApp === "social";
+    // مرورگری که اصلاً میکروفون ندارد (بیشتر داخل برنامه‌ها): راهنما به جای تماس نیمه‌کاره
+    if (m === "voice" && config.stt && !env.voice) {
+      setMicHelp(socialApp ? "inapp" : "denied");
+      return;
+    }
     setMessages([]);
     modeRef.current = m;
     setMode(m);
@@ -420,13 +495,10 @@ export function CallClient({
       } catch (e) {
         console.error(e);
         setMicOk(false);
-        add({
-          role: "note",
-          text:
-            env.inApp === "instagram" || env.inApp === "social"
-            ? "این برنامه اجازه‌ی میکروفون نداد؛ پیامتان را بنویسید، یا برای صحبت صوتی صفحه را در مرورگر (کروم یا سافاری) باز کنید."
-            : "دسترسی به میکروفون ممکن نشد؛ می‌توانید پیام را تایپ کنید.",
-        });
+        releaseAudio();
+        setMicHelp(socialApp ? "inapp" : "denied");
+        go("idle");
+        return;
       }
     }
 
@@ -434,7 +506,7 @@ export function CallClient({
       const res = await fetch("/api/call/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ withAudio: config.tts && m === "voice", mode: m, source }),
+        body: JSON.stringify({ withAudio: config.tts && m === "voice", mode: m, source: env.source }),
       });
       const data = (await res.json()) as { callId?: string; greeting?: string; audio?: AudioPayload; error?: string };
       if (!res.ok || !data.callId) throw new Error(data.error ?? "خطا");
@@ -463,8 +535,9 @@ export function CallClient({
 
   const inCall = !["idle", "ended"].includes(phase);
   const chat = mode === "chat";
-  const voiceAvailable = Boolean(config?.stt) && env.voice;
   const socialApp = env.inApp === "instagram" || env.inApp === "social";
+  // داخل اینستاگرام دکمه‌ی تماس صوتی هم دیده می‌شود؛ اگر میکروفون نبود، راهنما نشان داده می‌شود
+  const voiceAvailable = Boolean(config?.stt) && (env.voice || socialApp);
   // داخل اینستاگرام و مانند آن، گفت‌وگوی متنی گزینه‌ی اول است چون میکروفون اغلب کار نمی‌کند
   const chatFirst = preferChat || socialApp || !voiceAvailable;
   const phaseText = (chat && CHAT_PHASE_TEXT[phase]) || PHASE_TEXT[phase];
@@ -543,10 +616,67 @@ export function CallClient({
             </button>
           </div>
         )}
-        {!inCall && voiceAvailable && socialApp && (
+        {!inCall && voiceAvailable && socialApp && !micHelp && (
           <p className="max-w-xs text-center text-[11px] leading-5 text-gray-500">
-            داخل {env.inApp === "instagram" ? "اینستاگرام" : "این برنامه"} ممکن است میکروفون کار نکند؛ برای تماس صوتی از منوی ⋯ گزینه‌ی «باز کردن در مرورگر» را بزنید.
+            داخل {env.inApp === "instagram" ? "اینستاگرام" : "این برنامه"} ممکن است میکروفون کار نکند؛ گفت‌وگوی متنی همیشه کار می‌کند.
           </p>
+        )}
+        {!inCall && micHelp && (
+          <div role="alert" data-testid="mic-help" className="w-full max-w-sm rounded-2xl bg-amber-50 p-4 text-sm leading-7 text-amber-900 ring-1 ring-amber-200">
+            {micHelp === "inapp" ? (
+              <>
+                <p className="font-bold">برای مکالمه‌ی صوتی، صفحه را در مرورگر گوشی باز کنید</p>
+                <p className="text-xs leading-6">
+                  {env.inApp === "instagram" ? "مرورگر داخل اینستاگرام" : "مرورگر داخل این برنامه"} اجازه‌ی میکروفون نمی‌دهد.
+                </p>
+                <ol className="mt-1 list-inside text-xs leading-6 [list-style-type:persian]">
+                  {env.platform === "ios" ? (
+                    <>
+                      <li>بالای صفحه روی <b>⋯</b> بزنید.</li>
+                      <li>«باز کردن در مرورگر خارجی» یا <span className="ltr inline-block">Open in external browser</span> را بزنید.</li>
+                    </>
+                  ) : (
+                    <>
+                      <li>بالای صفحه روی <b>⋮</b> بزنید.</li>
+                      <li>«باز کردن در <span className="ltr inline-block">Chrome</span>» یا <span className="ltr inline-block">Open in browser</span> را بزنید.</li>
+                    </>
+                  )}
+                </ol>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {env.platform === "android" && (
+                    <a href={chromeIntent(pageUrl(env.source))} className="btn rounded-full bg-emerald-600 px-4 py-2 text-white">
+                      باز کردن در کروم
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    className="btn rounded-full bg-white px-4 py-2 text-emerald-700 ring-1 ring-emerald-600"
+                    onClick={() =>
+                      void copyText(pageUrl(env.source).toString()).then((ok) => {
+                        setCopied(ok);
+                        if (ok) setTimeout(() => setCopied(false), 2500);
+                      })
+                    }
+                  >
+                    {copied ? "لینک کپی شد؛ در مرورگر بچسبانید" : "کپی لینک"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="font-bold">میکروفون در دسترس نیست</p>
+                <p className="text-xs leading-6">
+                  اگر پیام اجازه‌ی میکروفون را رد کردید، از تنظیمات مرورگر (نماد قفل کنار نشانی) اجازه بدهید و دوباره «تماس صوتی» را بزنید.
+                </p>
+                <button type="button" className="btn mt-2 rounded-full bg-emerald-600 px-4 py-2 text-white" onClick={() => void startCall("voice")}>
+                  تلاش دوباره
+                </button>
+              </>
+            )}
+            <button type="button" className="btn mt-2 block w-full rounded-full bg-white px-4 py-2 text-emerald-700 ring-1 ring-emerald-600" onClick={() => void startCall("chat")}>
+              💬 همین‌جا گفت‌وگوی متنی
+            </button>
+          </div>
         )}
         {inCall && !chat && micOk && config?.stt && (
           <label className="flex items-center gap-2 text-xs text-gray-500">
@@ -579,7 +709,8 @@ export function CallClient({
             placeholder={chat ? "پیامتان را بنویسید…" : "یا اینجا بنویسید…"}
             enterKeyHint="send"
             aria-label="پیام"
-            className="input"
+            // ۱۶ پیکسل: آیفون موقع نوشتن صفحه را بزرگ نمی‌کند
+            className="input !text-base"
           />
           <button className="btn-primary" disabled={!text.trim() || phase === "thinking"}>ارسال</button>
         </form>

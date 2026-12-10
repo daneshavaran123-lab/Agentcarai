@@ -4,12 +4,17 @@ import { useState } from "react";
 import { SOURCE } from "@/lib/labels";
 
 /** یک متن (لینک یا کد) با دکمه‌ی کپی */
-export function CopyBox({ value, multiline = false }: { value: string; multiline?: boolean }) {
+export function CopyBox({ value, multiline = false, rtl = false }: { value: string; multiline?: boolean; /** متن فارسی (مثلاً پیام آماده) */ rtl?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex items-start gap-2">
       {multiline ? (
-        <pre className="ltr block flex-1 overflow-x-auto rounded-lg bg-white px-3 py-2 text-xs leading-5 ring-1 ring-gray-200">{value}</pre>
+        <pre
+          dir={rtl ? "rtl" : undefined}
+          className={`${rtl ? "font-sans text-sm leading-7 whitespace-pre-wrap" : "ltr overflow-x-auto text-xs leading-5"} block flex-1 rounded-lg bg-white px-3 py-2 ring-1 ring-gray-200`}
+        >
+          {value}
+        </pre>
       ) : (
         <code className="ltr block flex-1 overflow-x-auto rounded-lg bg-white px-3 py-2 text-xs whitespace-nowrap ring-1 ring-gray-200">{value}</code>
       )}

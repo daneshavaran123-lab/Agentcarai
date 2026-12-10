@@ -4,6 +4,7 @@ import { sttVocabulary } from "@/lib/cars/names";
 import type { LlmProvider } from "@/lib/providers/llm";
 import type { SttProvider } from "@/lib/providers/stt";
 import type { TtsProvider } from "@/lib/providers/tts";
+import { textForSpeech } from "@/lib/speech-text";
 
 export const dynamic = "force-dynamic";
 
@@ -56,7 +57,9 @@ export async function POST(req: Request) {
       });
       return Response.json({ ok: true, text: r.content, ms: Date.now() - t0 });
     }
-    const r = await (eng as TtsProvider).synthesize(text || "سلام، به نمایشگاه خودرو خوش آمدید. چطور می‌تونم کمکتون کنم؟");
+    const r = await (eng as TtsProvider).synthesize(
+      textForSpeech(text || "سلام، وقتتون بخیر. ام وی ام X55 مدل ۱۴۰۴ داریم، قیمتش یک میلیارد و هشتصد میلیون تومنه. برای فردا ساعت ۱۷:۳۰ وقت بذارم؟"),
+    );
     return Response.json({ ok: true, audio: { mime: r.mime, base64: r.audio.toString("base64") }, ms: Date.now() - t0 });
   } catch (e) {
     return Response.json({ ok: false, error: e instanceof Error ? e.message.slice(0, 400) : "خطا", ms: Date.now() - t0 });

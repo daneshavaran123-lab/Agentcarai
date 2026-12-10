@@ -237,7 +237,7 @@ INSERT INTO settings (key, value) VALUES
   "extraInfo": ""
 }'::jsonb),
 ('agent', '{
-  "greeting": "سلام، وقتتون بخیر. {shop}، من {assistant} هستم. چطور می‌تونم کمکتون کنم؟",
+  "greeting": "سلام، وقتتون بخیر، {shop}. {assistant} هستم، بفرمایید.",
   "extraInstructions": ""
 }'::jsonb)
 ON CONFLICT (key) DO NOTHING;

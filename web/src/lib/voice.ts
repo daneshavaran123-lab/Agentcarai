@@ -1,6 +1,7 @@
 // کمک‌تابع‌های صوتی مشترک بین تماس وب و درگاه تلفن
 
 import { aiStatus, getTts } from "./ai-services";
+import { textForSpeech } from "./speech-text";
 import { recognize, type SttDetail } from "./stt-hybrid";
 
 export async function speak(text: string): Promise<{ audio: { mime: string; base64: string } | null; ms: number }> {
@@ -8,7 +9,8 @@ export async function speak(text: string): Promise<{ audio: { mime: string; base
   if (!tts || !text) return { audio: null, ms: 0 };
   const t0 = Date.now();
   try {
-    const r = await tts.synthesize(text);
+    // عدد، کد مدل خودرو، شماره و ساعت با حروف، همان‌طور که گفته می‌شود
+    const r = await tts.synthesize(textForSpeech(text));
     return { audio: { mime: r.mime, base64: r.audio.toString("base64") }, ms: Date.now() - t0 };
   } catch (e) {
     console.error("TTS failed", e);

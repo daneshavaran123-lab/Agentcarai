@@ -19,6 +19,8 @@ export const CHANNEL: Record<string, string> = { web: "تماس صوتی این�
 export const SOURCE: Record<string, string> = {
   website: "سایت",
   instagram: "اینستاگرام",
+  ig_dm: "دایرکت اینستاگرام",
+  ig_story: "استوری اینستاگرام",
   app: "اپلیکیشن",
   telegram: "تلگرام",
   bale: "بله",

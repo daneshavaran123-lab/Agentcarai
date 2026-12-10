@@ -10,5 +10,5 @@
     "rootDir": "src",
     "plugins": []
   },
-  "include": ["src/lib/cars/**/*.test.ts", "src/lib/eval/**/*.test.ts", "src/lib/agent/**/*.test.ts"]
+  "include": ["src/lib/cars/**/*.test.ts", "src/lib/eval/**/*.test.ts", "src/lib/agent/**/*.test.ts", "src/lib/*.test.ts"]
 }

@@ -7,11 +7,15 @@ import { q } from "@/lib/db";
 import { CHANNEL, sourceLabel } from "@/lib/labels";
 import { publicOrigin } from "@/lib/origin";
 import { toFaDigits } from "@/lib/persian";
+import { getShop } from "@/lib/settings";
 
 export default async function ChannelsPage() {
   await requireAdmin();
   const origin = await publicOrigin();
   const apiOn = channelApiEnabled();
+  const shop = await getShop();
+  const dmLink = `${origin}/call?source=ig_dm`;
+  const dmText = `سلام، وقتتون بخیر 🌹\nبرای دیدن موجودی و قیمت‌ها، رزرو بازدید یا مشاوره، همین الان با دستیار ${shop.name} گفت‌وگو کنید (متنی یا صوتی، بدون ثبت‌نام):\n${dmLink}`;
   const stats = await q<{ source: string | null; channel: string; n: number; useful: number }>(
     `SELECT source, channel, count(*)::int AS n,
             count(*) FILTER (WHERE outcome IN ('appointment', 'lead', 'sell_request', 'callback'))::int AS useful
@@ -76,22 +80,38 @@ export default async function ChannelsPage() {
         </p>
       </Section>
 
-      <Section title="۲. اینستاگرام">
+      <Section title="۲. اینستاگرام و واتس‌اپ (لینک دستیار)">
         <div className="space-y-3 text-sm leading-7 text-gray-600">
-          <p>این لینک را در بیو، استیکر لینک استوری، هایلایت‌ها و پیام‌های آماده‌ی دایرکت بگذارید. مشتری با زدن لینک، داخل خود اینستاگرام با دستیار گفت‌وگو می‌کند و در پنل با برچسب «اینستاگرام» دیده می‌شود.</p>
+          <p>
+            مشتری پیام می‌دهد ← لینک دستیار را برایش می‌فرستید ← بدون ثبت‌نام، متنی یا صوتی با دستیار صحبت می‌کند ← گفت‌وگو و اطلاعاتش در «تماس‌ها» و «مشتری‌ها» با نام مبدأ ثبت می‌شود.
+          </p>
           <div>
-            <div className="mb-1 text-xs font-medium text-gray-700">لینک بیو</div>
-            <CopyBox value={`${origin}/call?source=instagram`} />
+            <div className="mb-1 text-xs font-medium text-gray-700">پیام آماده برای جواب دایرکت (کپی کنید و بفرستید)</div>
+            <CopyBox value={dmText} multiline rtl />
           </div>
-          <div>
-            <div className="mb-1 text-xs font-medium text-gray-700">لینک استوری (جدا تا بازدهی استوری‌ها را ببینید)</div>
-            <CopyBox value={`${origin}/call?source=ig_story`} />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <div className="mb-1 text-xs font-medium text-gray-700">دایرکت اینستاگرام</div>
+              <CopyBox value={dmLink} />
+            </div>
+            <div>
+              <div className="mb-1 text-xs font-medium text-gray-700">بیو اینستاگرام</div>
+              <CopyBox value={`${origin}/call?source=instagram`} />
+            </div>
+            <div>
+              <div className="mb-1 text-xs font-medium text-gray-700">استیکر لینک استوری و هایلایت</div>
+              <CopyBox value={`${origin}/call?source=ig_story`} />
+            </div>
+            <div>
+              <div className="mb-1 text-xs font-medium text-gray-700">واتس‌اپ</div>
+              <CopyBox value={`${origin}/call?source=whatsapp`} />
+            </div>
           </div>
           <p className="text-xs text-gray-500">
-            داخل مرورگر اینستاگرام میکروفون گاهی کار نمی‌کند؛ برای همین آنجا «گفت‌وگوی متنی» گزینه‌ی اول است و برای تماس صوتی، راهنمای «باز کردن در مرورگر» نشان داده می‌شود.
+            اگر لینکی بدون <code className="ltr">source</code> داخل اینستاگرام باز شود، باز هم «اینستاگرام» ثبت می‌شود. داخل مرورگر اینستاگرام گفت‌وگوی متنی گزینه‌ی اول است؛ اگر میکروفون آنجا کار نکند، برای تماس صوتی راهنمای «باز کردن در مرورگر گوشی» (و در اندروید دکمه‌ی «باز کردن در کروم») نشان داده می‌شود.
           </p>
-          <p className="rounded-xl bg-amber-50 p-3 text-xs leading-6 text-amber-800">
-            پاسخ خودکار خود دایرکت: اینستاگرام در ایران فیلتر است و اتصال رسمی دایرکت (API متا) از سرور داخل ایران ممکن نیست و شرایط خاص متا را دارد. اگر سرویس پاسخ‌گویی دایرکتی دارید که می‌تواند پیام را به یک وب‌هوک بفرستد، آن را به «API پیام» (بخش ۴) وصل کنید.
+          <p className="rounded-xl bg-gray-50 p-3 text-xs leading-6 text-gray-600">
+            پاسخ خودکار داخل خود دایرکت فعلاً متوقف است؛ لینک بالا را در جواب دایرکت بفرستید.
           </p>
         </div>
       </Section>

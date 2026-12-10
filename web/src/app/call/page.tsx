@@ -1,8 +1,16 @@
 import type { Metadata } from "next";
 import { CallClient } from "@/components/call-client";
 import { cleanSource } from "@/lib/labels";
+import { getShop } from "@/lib/settings";
 
-export const metadata: Metadata = { title: "تماس با دستیار فروش" };
+/** عنوان و توضیح برای پیش‌نمایش لینک در دایرکت اینستاگرام، واتس‌اپ و پیام‌رسان‌ها */
+export async function generateMetadata(): Promise<Metadata> {
+  const shop = await getShop().catch(() => null);
+  const name = shop?.name || "نمایشگاه خودرو";
+  const title = `گفت‌وگو با مشاور فروش ${name}`;
+  const description = "موجودی، قیمت، رزرو بازدید و تست‌درایو؛ گفت‌وگوی متنی یا صوتی، بدون ثبت‌نام";
+  return { title, description, openGraph: { title, description, type: "website", locale: "fa_IR", siteName: name } };
+}
 
 /**
  * صفحه‌ی عمومی تماس و گفت‌وگو.

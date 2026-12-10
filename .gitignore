@@ -6,3 +6,7 @@
 node_modules/
 .DS_Store
 *.log
+
+# فایل‌های مدل زبانی (چند گیگابایت)
+models/
+*.gguf

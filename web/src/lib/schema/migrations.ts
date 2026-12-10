@@ -438,6 +438,15 @@ CREATE TABLE IF NOT EXISTS sales_test_runs (
 );
 `,
   },
+  {
+    id: "0008_sales_test_batch",
+    sql: String.raw`
+-- اجرای چندباره‌ی آزمون فروش برای داوری معیار پذیرش (همه‌ی اجراهای یک دسته با یک سرویس)
+ALTER TABLE sales_test_runs ADD COLUMN IF NOT EXISTS batch text;
+ALTER TABLE sales_test_runs ADD COLUMN IF NOT EXISTS batch_size int NOT NULL DEFAULT 1;
+CREATE INDEX IF NOT EXISTS sales_test_runs_batch_idx ON sales_test_runs (batch) WHERE batch IS NOT NULL;
+`,
+  },
 ];
 
 // مشخصات نمونه برای نمایش (همراه خودروهای نمونه)؛ تقریبی است و باید با اطلاعات نمایشگاه جایگزین شود

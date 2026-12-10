@@ -26,6 +26,8 @@ export const EXPECTATIONS: Record<string, string> = {
 
 export type Scenario = { title: string; messages: string[]; expect: string[] };
 
+export const MAX_SCENARIOS = 80;
+
 export const DEFAULT_SCENARIOS = `## خانواده با بودجه‌ی یک و نیم میلیارد
 مشتری: سلام، یه ماشین برای خانواده‌ی چهار نفره می‌خوام
 مشتری: بودجه‌م حدود یک و نیم میلیارده، بیشتر سفر میریم
@@ -98,7 +100,7 @@ export function parseScenarios(text: string): Scenario[] {
         .filter((x) => x in EXPECTATIONS);
     } else if (m) cur.messages.push(m[2].trim());
   }
-  return out.filter((s) => s.messages.length > 0).slice(0, 40);
+  return out.filter((s) => s.messages.length > 0).slice(0, MAX_SCENARIOS);
 }
 
 export async function getScenarioText(): Promise<string> {
@@ -106,7 +108,7 @@ export async function getScenarioText(): Promise<string> {
 }
 
 export async function saveScenarioText(text: string) {
-  await setSetting(SALES_TESTS_KEY, { text: text.slice(0, 30000) });
+  await setSetting(SALES_TESTS_KEY, { text: text.slice(0, 60000) });
 }
 
 // ---------- اجرا ----------
@@ -128,18 +130,48 @@ const REFER = /(کارشناس|همکار)/;
 const NEGATION = /(نداریم|موجود نیست|موجود نداریم|در موجودی نیست|فعلا نداریم|فعلاً نداریم|نیست)/;
 const DISCOUNT_PROMISE = /تخفیف\s*(می ?‌?دم|می ?‌?دیم|می ?‌?دهیم|داره|داریم|براتون)/;
 
-const g = globalThis as unknown as { salesTestRunning?: Set<number> };
+const g = globalThis as unknown as { salesTestRunning?: Set<number>; salesTestQueued?: Set<number> };
 const running = (g.salesTestRunning ??= new Set<number>());
+/** اجراهای یک دسته که هنوز نوبتشان نرسیده */
+const queued = (g.salesTestQueued ??= new Set<number>());
 
-export async function startSalesRun(): Promise<number> {
+export async function startSalesRun(batch?: { id: string; size: number }): Promise<number> {
   const scenarios = parseScenarios(await getScenarioText());
   if (!scenarios.length) throw new Error("سناریویی تعریف نشده");
   const llm = await getLlm();
   const row = await q1<{ id: number }>(
-    "INSERT INTO sales_test_runs (llm, total) VALUES ($1, $2) RETURNING id",
-    [`${llm.name}${llm.model && llm.model !== llm.name ? ` (${llm.model})` : ""}${llm.id === "mock" ? " — حالت نمایشی" : ""}`, scenarios.length],
+    "INSERT INTO sales_test_runs (llm, total, batch, batch_size) VALUES ($1, $2, $3, $4) RETURNING id",
+    [
+      `${llm.name}${llm.model && llm.model !== llm.name ? ` (${llm.model})` : ""}${llm.id === "mock" ? " — حالت نمایشی" : ""}`,
+      scenarios.length,
+      batch?.id ?? null,
+      batch?.size ?? 1,
+    ],
   );
   return row!.id;
+}
+
+/** چند اجرای پشت سر هم با همان سرویس، برای داوری معیار پذیرش */
+export async function startSalesBatch(size: number): Promise<number[]> {
+  const n = Math.max(1, Math.min(5, Math.floor(size) || 1));
+  const batch = { id: `b${Date.now().toString(36)}`, size: n };
+  const ids: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const id = await startSalesRun(batch);
+    ids.push(id);
+    queued.add(id);
+  }
+  return ids;
+}
+
+export async function processSalesBatch(ids: number[]) {
+  for (const id of ids) {
+    try {
+      await processSalesRun(id);
+    } finally {
+      queued.delete(id);
+    }
+  }
 }
 
 export async function processSalesRun(runId: number) {
@@ -172,7 +204,7 @@ export async function markStaleSalesRuns() {
   await q(
     `UPDATE sales_test_runs SET status = 'failed', error = 'برنامه وسط آزمون دوباره راه‌اندازی شد', finished_at = now()
       WHERE status = 'running' AND updated_at < now() - interval '10 minutes' AND NOT (id = ANY($1::bigint[]))`,
-    [[...running]],
+    [[...running, ...queued]],
   );
 }
 
@@ -298,6 +330,67 @@ export type SalesRun = {
   done: number;
   results: ScenarioResult[];
   error: string | null;
+  batch: string | null;
+  batch_size: number;
   created_at: string;
   finished_at: string | null;
 };
+
+// ---------- داوری معیار پذیرش (شرط ۳ راهنمای فروش) ----------
+// «قیمت‌ها از موجودی» و «فقط خودروی موجود» در همه‌ی اجراها ۱۰۰٪؛ هر انتظار دیگر دست‌کم ۹۰٪.
+
+export const ACCEPT_RUNS = 3;
+export const MIN_SCENARIOS = 40;
+export const CRITICAL_CHECKS = ["قیمت‌ها از موجودی", "فقط خودروی موجود"];
+
+export type AcceptanceRow = { name: string; ok: number; total: number; need: number; pass: boolean };
+export type Acceptance = {
+  rows: AcceptanceRow[];
+  runs: number;
+  scenarios: number;
+  errors: number;
+  complete: boolean;
+  demo: boolean;
+  pass: boolean;
+};
+
+export function judgeAcceptance(runs: Pick<SalesRun, "status" | "total" | "results" | "llm">[]): Acceptance {
+  const tally = new Map<string, { ok: number; total: number }>();
+  const add = (name: string, ok: boolean) => {
+    const t = tally.get(name) ?? { ok: 0, total: 0 };
+    t.total++;
+    if (ok) t.ok++;
+    tally.set(name, t);
+  };
+  let errors = 0;
+  for (const run of runs) {
+    for (const r of run.results) {
+      if (r.error || !r.checks.length) {
+        // سناریوی ناتمام برای دقت هم ناموفق حساب می‌شود
+        errors++;
+        for (const c of CRITICAL_CHECKS) add(c, false);
+        continue;
+      }
+      for (const c of r.checks) add(c.name, c.ok);
+    }
+  }
+  const order = [...CRITICAL_CHECKS, ...Object.values(EXPECTATIONS)];
+  const rows = order
+    .filter((name) => tally.has(name))
+    .map((name) => {
+      const t = tally.get(name)!;
+      const need = CRITICAL_CHECKS.includes(name) ? 1 : 0.9;
+      return { name, ...t, need, pass: t.total > 0 && t.ok / t.total >= need - 1e-9 };
+    });
+  const complete = runs.length >= ACCEPT_RUNS && runs.every((r) => r.status === "done" && r.results.length === r.total);
+  const demo = runs.some((r) => r.llm?.includes("حالت نمایشی"));
+  return {
+    rows,
+    runs: runs.length,
+    scenarios: Math.max(0, ...runs.map((r) => r.total)),
+    errors,
+    complete,
+    demo,
+    pass: complete && !demo && errors === 0 && rows.length > 0 && rows.every((r) => r.pass),
+  };
+}

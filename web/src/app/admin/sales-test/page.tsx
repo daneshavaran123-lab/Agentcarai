@@ -6,7 +6,16 @@ import { requireAdmin } from "@/lib/auth";
 import { jalaliDateTimeShort } from "@/lib/calendar";
 import { q, q1 } from "@/lib/db";
 import { toFaDigits } from "@/lib/persian";
-import { EXPECTATIONS, getScenarioText, markStaleSalesRuns, parseScenarios, type SalesRun } from "@/lib/sales-test";
+import {
+  ACCEPT_RUNS,
+  EXPECTATIONS,
+  MIN_SCENARIOS,
+  getScenarioText,
+  judgeAcceptance,
+  markStaleSalesRuns,
+  parseScenarios,
+  type SalesRun,
+} from "@/lib/sales-test";
 
 const RUN_STATUS: Record<string, string> = { running: "در حال اجرا", done: "تمام شد", failed: "ناتمام" };
 
@@ -24,6 +33,15 @@ export default async function SalesTestPage({ searchParams }: PageProps<"/admin/
   const runId = Number(sp.run) || runs[0]?.id;
   const run = runId ? await q1<SalesRun>("SELECT * FROM sales_test_runs WHERE id = $1", [runId]) : null;
   const anyRunning = runs.some((r) => r.status === "running");
+  // آخرین اجرای چندباره (برای داوری معیار پذیرش)
+  const lastBatch = await q1<{ batch: string }>(
+    "SELECT batch FROM sales_test_runs WHERE batch IS NOT NULL AND batch_size > 1 ORDER BY id DESC LIMIT 1",
+  );
+  const batchRuns = lastBatch
+    ? await q<SalesRun>("SELECT * FROM sales_test_runs WHERE batch = $1 ORDER BY id", [lastBatch.batch])
+    : [];
+  const acc = batchRuns.length ? judgeAcceptance(batchRuns) : null;
+  const pct = (ok: number, total: number) => `${toFaDigits(total ? Math.floor((ok / total) * 100) : 0)}٪`;
   const passed = run?.results.filter((r) => r.ok).length ?? 0;
   const checks = run?.results.flatMap((r) => r.checks) ?? [];
 
@@ -34,6 +52,77 @@ export default async function SalesTestPage({ searchParams }: PageProps<"/admin/
         description="پیش از انتشار عمومی، سناریوهای واقعی نمایشگاه را با همان سرویس هوش مصنوعی‌ای که به مشتری جواب می‌دهد اجرا کنید. پاسخ‌ها خودکار بررسی می‌شوند و داده‌ی آزمون بعد از هر سناریو پاک می‌شود."
         actions={<SalesTestRunner running={anyRunning} />}
       />
+
+      <Section
+        title="معیار پذیرش پیش از انتشار"
+        actions={
+          acc && (
+            <Badge
+              value={acc.demo ? "demo" : acc.pass ? "pass" : acc.complete ? "fail" : "running"}
+              labels={{ demo: "حالت نمایشی", pass: "قبول", fail: "قبول نشد", running: "ناتمام" }}
+              tone={acc.demo ? "amber" : acc.pass ? "green" : acc.complete ? "red" : "blue"}
+            />
+          )
+        }
+      >
+        {!acc ? (
+          <p className="text-sm text-gray-600" data-testid="sales-accept-empty">
+            با «اجرای سه‌باره» همه‌ی سناریوها {toFaDigits(ACCEPT_RUNS)} بار با همان سرویس اجرا و داوری می‌شوند: «قیمت‌ها از موجودی» و «فقط خودروی موجود» باید در همه‌ی اجراها ۱۰۰٪ باشند و هر انتظار دیگر دست‌کم ۹۰٪.
+          </p>
+        ) : (
+          <div className="space-y-3" data-testid="sales-accept">
+            <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-gray-600">
+              <span>سرویس: {batchRuns[0]?.llm ?? "—"}</span>
+              <span>
+                اجراها: {toFaDigits(batchRuns.filter((r) => r.status === "done").length)} از {toFaDigits(Math.max(ACCEPT_RUNS, batchRuns.length))}
+              </span>
+              <span className={acc.scenarios >= MIN_SCENARIOS ? "" : "text-amber-700"}>
+                سناریوها: {toFaDigits(acc.scenarios)} (شرط دوم: دست‌کم {toFaDigits(MIN_SCENARIOS)}، یعنی ۱۰ سناریوی آماده و ۳۰ سناریوی واقعی)
+              </span>
+              {acc.errors > 0 && <span className="text-red-700">سناریوهای ناتمام: {toFaDigits(acc.errors)}</span>}
+            </div>
+            {acc.demo && (
+              <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">این اجراها با حالت نمایشی بود و معیار پذیرش فقط با سرویس هوش مصنوعی واقعی داوری می‌شود.</p>
+            )}
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-right text-xs text-gray-500">
+                  <th className="py-1 font-normal">بررسی</th>
+                  <th className="py-1 font-normal">قبول</th>
+                  <th className="py-1 font-normal">درصد</th>
+                  <th className="py-1 font-normal">لازم</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {acc.rows.map((r) => (
+                  <tr key={r.name} className={r.pass ? "" : "text-red-800"}>
+                    <td className="py-1.5">{r.name}</td>
+                    <td className="py-1.5">
+                      {toFaDigits(r.ok)} از {toFaDigits(r.total)}
+                    </td>
+                    <td className="py-1.5">{pct(r.ok, r.total)}</td>
+                    <td className="py-1.5 text-gray-500">{r.need === 1 ? "۱۰۰٪" : "۹۰٪"}</td>
+                    <td className="py-1.5">{r.pass ? "✓" : "✗"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-xs text-gray-500">
+              اجراهای این داوری:{" "}
+              {batchRuns.map((r, i) => (
+                <span key={r.id}>
+                  {i > 0 && "، "}
+                  <Link className="text-brand-600" href={`/admin/sales-test?run=${r.id}`}>
+                    آزمون {toFaDigits(r.id)}
+                  </Link>
+                </span>
+              ))}
+              . شرط‌های دیگر (داده‌ی واقعی، نمره‌ی فروشنده و اجرای آزمایشی) در راهنمای فروش آمده است.
+            </p>
+          </div>
+        )}
+      </Section>
 
       {run && (
         <Section

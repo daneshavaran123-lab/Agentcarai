@@ -103,6 +103,33 @@ services:
         for id in CarShopCallEnded CarShopReminders CarShopDailyRpt0 CarShopInvMatch0; do n8n publish:workflow --id=$$id; done
         echo "n8n آماده است. برای اطمینان: docker compose restart n8n"
 
+  # اختیاری: مدل زبانی متن‌باز روی همین سرور (مثلاً «درنا» از پارت) با llama.cpp
+  #   فایل مدل (gguf) را در پوشه‌ی models بگذارید و: docker compose --profile llm up -d llm
+  #   در .env: LLM_PROVIDER=openai  LLM_BASE_URL=http://llm:8080/v1  LLM_MODEL=dorna  LLM_TIMEOUT_MS=120000
+  # راهنما: docs/providers.md ← «مدل درنا روی سرور خودتان»
+  llm:
+    image: ${LLM_IMAGE:-ghcr.io/ggml-org/llama.cpp:server}
+    profiles: ["llm"]
+    restart: unless-stopped
+    volumes:
+      - ./models:/models:ro
+    command:
+      - "-m"
+      - "/models/${LLM_GGUF:-dorna-llama3-8b-instruct.Q8_0.gguf}"
+      - "--alias"
+      - "dorna"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+      - "-c"
+      - "${LLM_CONTEXT:-8192}"
+      - "--parallel"
+      - "${LLM_PARALLEL:-2}"
+    # فقط از داخل شبکه‌ی داکر (برنامه با http://llm:8080 وصل می‌شود)
+    expose:
+      - "8080"
+
 volumes:
   pgdata:
   n8n_data:

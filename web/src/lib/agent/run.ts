@@ -16,9 +16,12 @@ import { buildSystemPrompt, SUMMARY_PROMPT } from "./prompt";
 import { beforeTurn } from "./confirm";
 import { runTool, toolsFor, type ToolContext } from "./tools";
 import { checkReply, correctionNote, loadGuardFacts, safeReply, type GuardIssue } from "./guard";
+import { jsonObjectsIn, parseModelOutput } from "./json-mode";
 
 const MAX_TOOL_STEPS = 4;
 const HISTORY_LIMIT = 40;
+const FORMAT_NOTE =
+  '[بررسی خودکار، نه حرف مشتری] خروجی قبلی قابل خواندن نبود. فقط یک شیء JSON معتبر بنویس: {"type":"reply","text":"…","end_call":false} یا {"type":"tool","name":"…","args":{…}}';
 const FALLBACK_REPLY = "ببخشید، یک لحظه مشکلی پیش اومد. میشه دوباره بفرمایید؟";
 
 type CallRow = {
@@ -72,23 +75,6 @@ export async function startCall(opts: {
 }
 
 // ---------- یک نوبت گفتگو ----------
-
-function parseJsonObject(text: string): Record<string, unknown> | null {
-  const cleaned = text.replace(/```(?:json)?/gi, "").trim();
-  const start = cleaned.indexOf("{");
-  const end = cleaned.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  const candidate = cleaned.slice(start, end + 1);
-  for (const attempt of [candidate, candidate.replace(/,\s*([}\]])/g, "$1")]) {
-    try {
-      const v = JSON.parse(attempt);
-      if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
-    } catch {
-      /* ادامه */
-    }
-  }
-  return null;
-}
 
 function toolResultText(name: string, result: unknown, limit = 3500): string {
   let s = JSON.stringify(result);
@@ -221,6 +207,7 @@ export async function runTurn(
   const generate = async (): Promise<{ reply: string; endCall: boolean }> => {
     let reply = "";
     let endCall = false;
+    let formatRetried = false;
     for (let step = 0; step <= MAX_TOOL_STEPS && !reply; step++) {
       const res = await llm.chat({ messages, tools });
 
@@ -246,20 +233,25 @@ export async function runTurn(
         break;
       }
 
-      const parsed = parseJsonObject(res.content);
-      if (parsed?.type === "tool" && typeof parsed.name === "string" && step < MAX_TOOL_STEPS) {
-        const args = (parsed.args && typeof parsed.args === "object" ? parsed.args : {}) as Record<string, unknown>;
-        const result = await runTool(parsed.name, args, ctx);
-        await saveToolMessage(callId, parsed.name, args, result);
-        messages.push({ role: "assistant", content: JSON.stringify({ type: "tool", name: parsed.name, args }) });
-        messages.push({ role: "user", content: toolResultText(parsed.name, result) });
+      const out = parseModelOutput(res.content);
+      if (out.kind === "tool" && step < MAX_TOOL_STEPS) {
+        const result = await runTool(out.name, out.args, ctx);
+        await saveToolMessage(callId, out.name, out.args, result);
+        messages.push({ role: "assistant", content: JSON.stringify({ type: "tool", name: out.name, args: out.args }) });
+        messages.push({ role: "user", content: toolResultText(out.name, result) });
         continue;
       }
-      if (parsed && typeof parsed.text === "string") {
-        reply = parsed.text;
-        endCall = parsed.end_call === true;
-      } else if (!parsed) {
-        reply = res.content; // مدل JSON نداد؛ خود متن را بگو
+      if (out.kind === "reply") {
+        reply = out.text;
+        endCall = out.endCall;
+      } else if (out.kind === "text") {
+        reply = out.text; // مدل JSON نداد؛ خود متن را بگو
+      } else if (out.kind === "invalid" && step < MAX_TOOL_STEPS && !formatRetried) {
+        // JSON خراب یا خالی: یک بار دیگر با یادآوری قالب (به مشتری نشان داده نمی‌شود)
+        formatRetried = true;
+        messages.push({ role: "assistant", content: res.content.slice(0, 1500) });
+        messages.push({ role: "user", content: FORMAT_NOTE });
+        continue;
       }
       break;
     }
@@ -364,8 +356,9 @@ async function summarize(callId: string): Promise<{ summary: string | null; inte
       maxTokens: 400,
       temperature: 0.2,
     });
-    const parsed = parseJsonObject(res.content);
-    const summary = typeof parsed?.summary === "string" ? parsed.summary : res.content.trim().slice(0, 600) || null;
+    const clean = res.content.replace(/<think>[\s\S]*?<\/think>/gi, "");
+    const parsed = jsonObjectsIn(clean.replace(/```(?:json|JSON)?/g, "")).find((o) => typeof o.summary === "string");
+    const summary = typeof parsed?.summary === "string" ? parsed.summary : clean.trim().slice(0, 600) || null;
     const interest = ["hot", "warm", "cold"].includes(String(parsed?.interest_level)) ? String(parsed?.interest_level) : null;
     return { summary, interest };
   } catch (e) {

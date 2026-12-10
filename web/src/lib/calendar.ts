@@ -46,6 +46,15 @@ export function tehranParts(date: Date) {
   };
 }
 
+/** سال شمسی فعلی به وقت تهران، مثلاً 1405 */
+export function jalaliYearNow(date = new Date()): number {
+  const y = new Intl.DateTimeFormat("en-US-u-ca-persian", { timeZone: TZ, year: "numeric" })
+    .formatToParts(date)
+    .find((p) => p.type === "year")?.value;
+  const n = Number(y);
+  return Number.isFinite(n) && n > 1300 ? n : date.getFullYear() - 621;
+}
+
 /** «پنجشنبه ۱۹ آذر ۱۴۰۵» */
 export function jalaliDate(date: Date, withYear = true): string {
   // ترتیب خروجی Intl در نسخه‌های مختلف ICU فرق می‌کند؛ بخش‌ها را خودمان می‌چینیم

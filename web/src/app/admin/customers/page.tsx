@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { Empty, PageHeader, Section, TableWrap } from "@/components/ui";
+import { Badge, Empty, PageHeader, Section, TableWrap } from "@/components/ui";
+import { STAGE, sourceLabel } from "@/lib/labels";
 import { requireAdmin } from "@/lib/auth";
 import { jalaliDateTimeShort } from "@/lib/calendar";
 import { q } from "@/lib/db";
@@ -25,8 +26,10 @@ export default async function CustomersPage({ searchParams }: PageProps<"/admin/
     open_leads: number;
     last_contact_at: string;
     last_summary: string | null;
+    stage: string;
+    source: string | null;
   }>(
-    `SELECT c.id, c.name, c.phone, c.last_contact_at,
+    `SELECT c.id, c.name, c.phone, c.last_contact_at, c.stage, c.source,
             (SELECT count(*)::int FROM calls WHERE customer_id = c.id) AS calls,
             (SELECT count(*)::int FROM appointments WHERE customer_id = c.id) AS appts,
             (SELECT count(*)::int FROM car_requests WHERE customer_id = c.id AND status IN ('open','matched')) AS open_leads,
@@ -52,6 +55,8 @@ export default async function CustomersPage({ searchParams }: PageProps<"/admin/
                 <tr>
                   <th>نام</th>
                   <th>شماره</th>
+                  <th>مرحله</th>
+                  <th>منبع</th>
                   <th>تماس‌ها</th>
                   <th>وقت‌ها</th>
                   <th>درخواست باز</th>
@@ -64,6 +69,8 @@ export default async function CustomersPage({ searchParams }: PageProps<"/admin/
                   <tr key={c.id} className="hover:bg-gray-50">
                     <td><Link className="text-brand-600" href={`/admin/customers/${c.id}`}>{c.name ?? "بدون نام"}</Link></td>
                     <td className="ltr whitespace-nowrap">{formatPhone(c.phone)}</td>
+                    <td><Badge value={c.stage} labels={STAGE} /></td>
+                    <td className="text-xs">{sourceLabel(c.source) ?? "—"}</td>
                     <td>{toFaDigits(c.calls)}</td>
                     <td>{toFaDigits(c.appts)}</td>
                     <td>{toFaDigits(c.open_leads)}</td>

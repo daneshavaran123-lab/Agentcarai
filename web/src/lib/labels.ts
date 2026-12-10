@@ -29,6 +29,8 @@ export const SOURCE: Record<string, string> = {
   whatsapp: "واتس‌اپ",
   sms: "پیامک",
   qr: "کد QR",
+  phone: "تلفن",
+  test: "آزمون فروش",
 };
 
 export function sourceLabel(source: string | null | undefined): string | null {
@@ -98,7 +100,35 @@ export const SMS_STATUS: Record<string, string> = { sent: "ارسال شد", fai
 
 export const CALLBACK_STATUS: Record<string, string> = { open: "باز", done: "انجام‌شده" };
 
+/** مرحله‌ی فروش هر مشتری (پیگیری فروش) */
+export const STAGE: Record<string, string> = {
+  new: "جدید",
+  contacted: "تماس گرفته شد",
+  visit_booked: "وقت بازدید دارد",
+  visited: "بازدید کرد",
+  negotiating: "در حال مذاکره",
+  won: "خرید کرد",
+  lost: "منصرف شد",
+};
+export const STAGE_KEYS = Object.keys(STAGE);
+/** مرحله‌هایی که هنوز پیگیری لازم دارند */
+export const OPEN_STAGES = ["new", "contacted", "visit_booked", "visited", "negotiating"];
+
+export const FOLLOWUP_KIND: Record<string, string> = {
+  call: "تماس تلفنی",
+  message: "پیام (واتس‌اپ، دایرکت ...)",
+  sms: "پیامک",
+  visit: "بازدید حضوری",
+  note: "یادداشت",
+};
+
 export const TONE: Record<string, string> = {
+  contacted: "amber",
+  visit_booked: "purple",
+  visited: "blue",
+  negotiating: "amber",
+  won: "green",
+  lost: "gray",
   hot: "red",
   warm: "amber",
   cold: "gray",

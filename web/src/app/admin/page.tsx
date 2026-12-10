@@ -4,7 +4,7 @@ import { closeStaleCalls } from "@/lib/agent/run";
 import { requireAdmin } from "@/lib/auth";
 import { jalaliDateTimeShort } from "@/lib/calendar";
 import { q, q1 } from "@/lib/db";
-import { APPT_KIND, INTEREST, OUTCOME, channelLabel } from "@/lib/labels";
+import { APPT_KIND, INTEREST, OUTCOME, channelLabel, sourceLabel } from "@/lib/labels";
 import { formatPhone, toFaDigits } from "@/lib/persian";
 
 type Stats = {
@@ -17,7 +17,11 @@ type Stats = {
   leads_open: number;
   cars_available: number;
   hot_week: number;
+  followups_due: number;
+  won_month: number;
 };
+
+type Funnel = { src: string; convs: number; leads: number; booked: number; visited: number; won: number };
 
 export default async function Dashboard() {
   await requireAdmin();
@@ -32,8 +36,34 @@ export default async function Dashboard() {
       (SELECT count(*)::int FROM sell_requests WHERE status = 'new') AS sell_new,
       (SELECT count(*)::int FROM car_requests WHERE status IN ('open','matched')) AS leads_open,
       (SELECT count(*)::int FROM cars WHERE status = 'available') AS cars_available,
-      (SELECT count(*)::int FROM calls WHERE interest_level = 'hot' AND started_at >= now() - interval '7 days') AS hot_week
+      (SELECT count(*)::int FROM calls WHERE interest_level = 'hot' AND started_at >= now() - interval '7 days') AS hot_week,
+      (SELECT count(*)::int FROM customers WHERE next_followup_at < now() + interval '1 day'
+          AND stage IN ('new','contacted','visit_booked','visited','negotiating')) AS followups_due,
+      (SELECT count(*)::int FROM customers WHERE stage = 'won' AND stage_updated_at >= now() - interval '30 days') AS won_month
   `))!;
+
+  // قیف فروش ۳۰ روز اخیر به تفکیک منبع: گفت‌وگو ← شماره ← وقت بازدید ← بازدید ← خرید
+  const funnel = await q<Funnel>(`
+    WITH c AS (
+      SELECT cl.id, cl.customer_id,
+             CASE WHEN cl.source IN ('instagram', 'ig_dm', 'ig_story') THEN 'instagram'
+                  WHEN cl.channel = 'phone' THEN 'phone'
+                  ELSE COALESCE(cl.source, 'website') END AS src
+        FROM calls cl
+       WHERE cl.started_at >= now() - interval '30 days' AND cl.turns > 0 AND COALESCE(cl.source, '') <> 'test'
+    )
+    SELECT c.src, count(*)::int AS convs,
+           count(DISTINCT c.customer_id) FILTER (WHERE cu.phone IS NOT NULL)::int AS leads,
+           count(DISTINCT c.customer_id) FILTER (WHERE EXISTS (SELECT 1 FROM appointments a WHERE a.customer_id = c.customer_id))::int AS booked,
+           count(DISTINCT c.customer_id) FILTER (WHERE cu.stage IN ('visited', 'negotiating', 'won'))::int AS visited,
+           count(DISTINCT c.customer_id) FILTER (WHERE cu.stage = 'won')::int AS won
+      FROM c LEFT JOIN customers cu ON cu.id = c.customer_id
+     GROUP BY c.src ORDER BY convs DESC`);
+  const total = funnel.reduce(
+    (t, f) => ({ src: "all", convs: t.convs + f.convs, leads: t.leads + f.leads, booked: t.booked + f.booked, visited: t.visited + f.visited, won: t.won + f.won }),
+    { src: "all", convs: 0, leads: 0, booked: 0, visited: 0, won: 0 } as Funnel,
+  );
+  const pct = (a: number, b: number) => (b ? `${toFaDigits(Math.round((a / b) * 100))}٪` : "—");
 
   const [calls, appts, callbacks] = await Promise.all([
     q<{
@@ -76,8 +106,42 @@ export default async function Dashboard() {
         <StatCard label="درخواست خرید باز" value={toFaDigits(s.leads_open)} href="/admin/leads" />
         <StatCard label="فروش / معاوضه‌ی جدید" value={toFaDigits(s.sell_new)} href="/admin/sell" />
         <StatCard label="خودروی موجود" value={toFaDigits(s.cars_available)} href="/admin/inventory" />
-        <StatCard label="تست منشی" value="📞" hint="تماس آزمایشی از مرورگر" href="/call" />
+        <StatCard label="پیگیری امروز و عقب‌افتاده" value={toFaDigits(s.followups_due)} hint={`${toFaDigits(s.won_month)} خرید در ۳۰ روز`} href="/admin/pipeline?view=overdue" />
       </div>
+
+      <Section title="قیف فروش ۳۰ روز اخیر" actions={<Link className="text-sm text-brand-600" href="/admin/pipeline">پیگیری فروش</Link>}>
+        {funnel.length === 0 ? (
+          <Empty>هنوز گفت‌وگویی در ۳۰ روز اخیر نبوده.</Empty>
+        ) : (
+          <TableWrap>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>منبع</th>
+                  <th>گفت‌وگو</th>
+                  <th>شماره داد</th>
+                  <th>وقت بازدید</th>
+                  <th>بازدید کرد</th>
+                  <th>خرید</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...funnel, ...(funnel.length > 1 ? [total] : [])].map((f) => (
+                  <tr key={f.src} className={f.src === "all" ? "font-bold" : ""}>
+                    <td>{f.src === "all" ? "همه" : sourceLabel(f.src)}</td>
+                    <td>{toFaDigits(f.convs)}</td>
+                    <td>{toFaDigits(f.leads)} <span className="text-xs text-gray-400">({pct(f.leads, f.convs)})</span></td>
+                    <td>{toFaDigits(f.booked)} <span className="text-xs text-gray-400">({pct(f.booked, f.leads)})</span></td>
+                    <td>{toFaDigits(f.visited)}</td>
+                    <td className="text-emerald-700">{toFaDigits(f.won)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableWrap>
+        )}
+        <p className="mt-2 text-xs text-gray-400">درصد «شماره داد» نسبت به گفت‌وگوها و درصد «وقت بازدید» نسبت به مشتری‌هایی است که شماره داده‌اند. «بازدید کرد» و «خرید» از مرحله‌ای می‌آید که فروشنده در پیگیری فروش ثبت می‌کند.</p>
+      </Section>
 
       <Section title="آخرین تماس‌ها" actions={<Link className="text-sm text-brand-600" href="/admin/calls">همه‌ی تماس‌ها</Link>}>
         {calls.length === 0 ? (

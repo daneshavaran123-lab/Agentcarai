@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { MIGRATIONS, SAMPLE_CARS_SQL } from "./migrations";
+import { MIGRATIONS, SAMPLE_CARS_SQL, SAMPLE_SPECS_SQL } from "./migrations";
 
 // شماره‌ی دلخواه برای قفل مشورتی؛ اگر چند نسخه‌ی برنامه هم‌زمان بالا بیایند، فقط یکی مهاجرت می‌کند
 const LOCK_ID = 7_301_405;
@@ -33,6 +33,14 @@ export async function runMigrations(pool: Pool): Promise<void> {
       if (Number(c[0]?.n ?? 0) === 0) {
         await client.query(SAMPLE_CARS_SQL);
         console.log("[db] sample cars inserted");
+      }
+      // مشخصات نمونه فقط کنار خودروهای نمونه (نه کنار موجودی واقعی نمایشگاه)
+      const { rows: s } = await client.query<{ specs: string; samples: string }>(
+        "SELECT (SELECT count(*) FROM car_specs) AS specs, (SELECT count(*) FROM cars WHERE description = 'نمونه') AS samples",
+      );
+      if (Number(s[0]?.specs ?? 0) === 0 && Number(s[0]?.samples ?? 0) > 0) {
+        await client.query(SAMPLE_SPECS_SQL);
+        console.log("[db] sample model specs inserted");
       }
     }
   } finally {

@@ -12,7 +12,10 @@ import { formatPhone, formatToman, toFaDigits } from "@/lib/persian";
 
 const TOOL_LABEL: Record<string, string> = {
   search_cars: "جستجوی موجودی",
+  suggest_cars: "پیشنهاد خودرو",
+  compare_cars: "مقایسه‌ی خودروها",
   get_car_details: "جزئیات خودرو",
+  guard: "کنترل دقت پاسخ",
   save_customer_info: "ثبت اطلاعات مشتری",
   book_appointment: "ثبت وقت",
   request_callback: "درخواست تماس فروشنده",
@@ -24,6 +27,16 @@ function toolSummary(name: string | null, result: Record<string, unknown> | null
   const label = TOOL_LABEL[name ?? ""] ?? name ?? "";
   if (result?.status === "needs_confirmation") return `${label} — منتظر تأیید مشتری: «${String(result.ask ?? "")}»`;
   if (result?.confirmed) return `${label} — ${result.ok ? "ثبت شد بعد از تأیید مشتری" : "تأیید شد ولی ثبت نشد"}`;
+  if (name === "guard") {
+    const issues = (result?.issues as { kind: string; text: string }[] | undefined) ?? [];
+    const what = issues.map((i) => (i.kind === "price" ? `قیمت ${i.text}` : `خودروی «${i.text}»`)).join("، ");
+    return `⚠️ ${label}: پاسخ اول (${what}) با موجودی نمی‌خواند؛ ${result?.fixed ? "پاسخ اصلاح شد" : "به جایش ارجاع به کارشناس فرستاده شد"}`;
+  }
+  const res = result as { suggestions?: { title?: string }[]; cars?: { title?: string }[] } | null;
+  const titles = (name === "suggest_cars" ? res?.suggestions : name === "compare_cars" ? res?.cars : null)
+    ?.map((c) => c.title)
+    .filter(Boolean);
+  if (titles?.length) return `${label}: ${titles.join("، ")}`;
   return label;
 }
 

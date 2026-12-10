@@ -15,6 +15,7 @@ import type { SttDetail } from "../stt-hybrid";
 import { buildSystemPrompt, SUMMARY_PROMPT } from "./prompt";
 import { beforeTurn } from "./confirm";
 import { runTool, toolsFor, type ToolContext } from "./tools";
+import { checkReply, correctionNote, loadGuardFacts, safeReply, type GuardIssue } from "./guard";
 
 const MAX_TOOL_STEPS = 4;
 const HISTORY_LIMIT = 40;
@@ -106,7 +107,7 @@ function historyToMessages(rows: MessageRow[], mode: "native" | "json"): ChatMes
         role: "assistant",
         content: mode === "json" ? JSON.stringify({ type: "reply", text: r.content, end_call: false }) : r.content,
       });
-    } else if (r.role === "tool" && r.tool_name) {
+    } else if (r.role === "tool" && r.tool_name && r.tool_name !== "guard") {
       const args = r.tool_args ?? {};
       const result = r.tool_result ?? {};
       if (mode === "native") {
@@ -215,10 +216,11 @@ export async function runTurn(
   const messages: ChatMessage[] = [{ role: "system", content: system }, ...historyToMessages(rows, mode)];
   const tools = mode === "native" ? toolsFor("native").map(({ name, description, parameters }) => ({ name, description, parameters })) : undefined;
 
-  let reply = "";
-  let endCall = false;
   const t0 = Date.now();
-  try {
+  /** یک پاسخ می‌سازد (با ابزارها)؛ پیام‌ها و ثبت ابزارها به همین تماس اضافه می‌شود */
+  const generate = async (): Promise<{ reply: string; endCall: boolean }> => {
+    let reply = "";
+    let endCall = false;
     for (let step = 0; step <= MAX_TOOL_STEPS && !reply; step++) {
       const res = await llm.chat({ messages, tools });
 
@@ -260,6 +262,27 @@ export async function runTurn(
         reply = res.content; // مدل JSON نداد؛ خود متن را بگو
       }
       break;
+    }
+    return { reply, endCall };
+  };
+
+  let reply = "";
+  let endCall = false;
+  try {
+    ({ reply, endCall } = await generate());
+    // دقت: قیمت یا خودرویی که از ابزارها نیامده گفته نشود
+    const issues = await checkReply(reply, await loadGuardFacts(callId));
+    if (issues.length) {
+      const first = reply;
+      messages.push({ role: "assistant", content: mode === "json" ? JSON.stringify({ type: "reply", text: first, end_call: false }) : first });
+      messages.push({ role: "user", content: correctionNote(issues) });
+      ({ reply, endCall } = await generate());
+      const again: GuardIssue[] = await checkReply(reply, await loadGuardFacts(callId));
+      if (again.length) {
+        reply = safeReply(Boolean(call.caller_number || state.customer_phone));
+        endCall = false;
+      }
+      await saveToolMessage(callId, "guard", { reply: first }, { issues, fixed: again.length === 0, ...(again.length ? { second_issues: again } : {}) });
     }
   } catch (e) {
     console.error("LLM error", e);
@@ -319,7 +342,12 @@ async function summarize(callId: string): Promise<{ summary: string | null; inte
     .map((r) => {
       if (r.role === "user") return `مشتری: ${r.content}`;
       if (r.role === "assistant") return `دستیار: ${r.content}`;
-      if (r.tool_name && r.tool_name !== "search_cars" && r.tool_name !== "get_car_details") {
+      if (r.tool_name === "suggest_cars" || r.tool_name === "compare_cars") {
+        const res = r.tool_result as { suggestions?: { title?: string }[]; cars?: { title?: string }[] } | null;
+        const titles = (res?.suggestions ?? res?.cars ?? []).map((c) => c.title).filter(Boolean);
+        return titles.length ? `[${r.tool_name === "suggest_cars" ? "پیشنهاد" : "مقایسه"}: ${titles.join("، ")}]` : "";
+      }
+      if (r.tool_name && !["search_cars", "get_car_details", "guard"].includes(r.tool_name)) {
         return `[ثبت ${r.tool_name}: ${JSON.stringify(r.tool_args)}]`;
       }
       return "";

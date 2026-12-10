@@ -7,7 +7,7 @@ export function StatusSelect({
   value,
   labels,
 }: {
-  kind: "appointment" | "lead" | "sell" | "callback" | "car";
+  kind: "appointment" | "lead" | "sell" | "callback" | "car" | "stage";
   id: number;
   value: string;
   labels: Record<string, string>;

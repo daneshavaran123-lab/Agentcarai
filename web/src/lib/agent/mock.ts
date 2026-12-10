@@ -3,59 +3,35 @@
 // برای استفاده‌ی واقعی LLM_PROVIDER را روی openai بگذارید و سرویس ایرانی را وصل کنید.
 
 import { normalizeFa, toFaDigits } from "../persian";
+import { NUM_WORDS, parseAmounts } from "../amounts";
 import type { ChatMessage } from "../providers/llm";
 
 const BRANDS = [
   "پژو", "پارس", "سایپا", "شاهین", "کوییک", "پراید", "تیبا", "ساینا", "دنا", "تارا", "رانا", "سمند",
   "جک", "تیگو", "فونیکس", "چری", "تویوتا", "کمری", "هیوندای", "توسان", "النترا", "سوناتا", "کیا",
   "اسپورتیج", "سراتو", "رنو", "تندر", "مزدا", "هایما", "دیگنیتی", "لاماری", "ایران خودرو",
+  // برندهایی که شاید در موجودی نباشند؛ باید جستجو شوند تا صادقانه بگوید «نداریم»
+  "بنز", "مرسدس", "بی ام و", "پورشه", "لکسوس", "آئودی", "ولوو", "فولکس", "نیسان", "میتسوبیشی", "سوزوکی",
+  "هوندا", "شورولت", "فورد", "لندکروز", "پرادو", "ام وی ام", "بیوک", "اپل", "سانگ یانگ", "رانگلر",
 ].map(normalizeFa);
 
-const NUM_WORDS: Record<string, number> = {
-  یک: 1, دو: 2, سه: 3, چهار: 4, پنج: 5, شش: 6, شیش: 6, هفت: 7, هشت: 8, نه: 9, ده: 10,
-  یازده: 11, دوازده: 12, سیزده: 13, چهارده: 14, پانزده: 15, شانزده: 16, هفده: 17, هجده: 18, نوزده: 19,
-  بیست: 20, سی: 30, چهل: 40, پنجاه: 50, شصت: 60, هفتاد: 70, هشتاد: 80, نود: 90,
-  صد: 100, یکصد: 100, دویست: 200, سیصد: 300, چهارصد: 400, پانصد: 500, ششصد: 600, هفتصد: 700, هشتصد: 800, نهصد: 900,
-  // شکل محاوره‌ای
-  پونزده: 15, شونزده: 16, هیجده: 18, دویس: 200, دوویست: 200, پونصد: 500, شیشصد: 600, شیصد: 600,
-  نیم: 0.5,
-};
+/** کاربرد خودرو: کلمه‌ی کامل، تا «کارکرد» و «کارشناس» کاربرد «کار» حساب نشوند */
+const USAGE: [string, RegExp][] = [
+  ["خانواده", /(^|\s)خانواد/],
+  ["شهری", /(^|\s)شهری/],
+  ["سفر", /(^|\s)سفر/],
+  ["کار", /(^|\s)(کار|کاری|کارم)(\s|$|،)/],
+  ["تاکسی", /تاکسی/],
+  ["اسنپ", /اسنپ/],
+  ["اولین", /(^|\s)اولین/],
+];
+const usageIn = (t: string) => USAGE.filter(([, re]) => re.test(t)).map(([w]) => w);
 
-const AMOUNT_SCALES: Record<string, number> = { میلیارد: 1e9, میلیون: 1e6, هزار: 1e3 };
+/** اطلاعاتی که در موجودی ثبت نمی‌شود: باید به کارشناس فروش ارجاع شود، نه حدس */
+const NO_DATA = /(گارانتی|وارانتی|ضمانت|تعمیر|اورهال|بیمه|(^|\s)سند(\s|$|ش)|(^|\s)وام(\s|$)|لیزینگ|خدمات پس از فروش|سابقه تصادف)/;
 
-/** «یک و نیم میلیارد»، «۸۰۰ میلیون»، «تا دو میلیارد و پونصد» → عدد تومان */
-export function parseAmounts(text: string): number[] {
-  const tokens = normalizeFa(text).replace(/\//g, ".").split(/\s+/).filter(Boolean);
-  const out: number[] = [];
-  let total = 0; // جمع بخش‌هایی که واحد گرفته‌اند
-  let cur = 0; // عدد در حال خواندن، هنوز بدون واحد
-  let lastScale = 0;
-  const flush = (currency = false) => {
-    if (lastScale) {
-      // «دو میلیارد و پونصد» → پونصد میلیون
-      const tail = cur ? cur * (cur < 1 ? lastScale : lastScale >= 1e6 ? lastScale / 1000 : 1) : 0;
-      out.push(Math.round(total + tail));
-    } else if (currency && cur >= 1e6) out.push(Math.round(cur));
-    total = cur = lastScale = 0;
-  };
-  for (const tok of tokens) {
-    if (tok === "و") continue;
-    if (/^\d+(\.\d+)?$/.test(tok)) cur += Number(tok);
-    else if (tok in NUM_WORDS) cur += NUM_WORDS[tok];
-    else if (tok in AMOUNT_SCALES) {
-      const scale = AMOUNT_SCALES[tok];
-      if (lastScale && scale > lastScale) {
-        // «یک و نیم میلیارد»: همه‌ی قبلی‌ها ضرب در واحد بزرگ‌تر
-        total = (total / lastScale + cur) * scale;
-      } else total += (cur || 1) * scale;
-      cur = 0;
-      lastScale = scale;
-    } else if (tok === "تومان" || tok === "تومن") flush(true);
-    else if (cur || lastScale) flush();
-  }
-  if (cur || lastScale) flush();
-  return out.filter((n) => n > 0);
-}
+/** پرسیدن اینکه آدم است یا ربات */
+const ASK_HUMAN = /(ربات|هوش مصنوعی|ادمی(د|ن)?(\s|$|\?|؟)|ادم هستی|ادم هستید|انسانی(د)?(\s|$|\?|؟)|انسان هستی|واقعی هستی|واقعی هستید)/;
 
 function lastNonSystem(messages: ChatMessage[]) {
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role !== "system") return messages[i];
@@ -99,6 +75,24 @@ function replyToToolResult(name: string, r: Record<string, unknown>): string {
       const alt = ((r.alternatives_above_budget as CarLite[]) ?? [])[0];
       return reply(
         `متأسفانه الان با این مشخصات خودرویی نداریم.${alt ? ` نزدیک‌ترین گزینه ${describe(alt)} هست.` : ""} اگر بخواید درخواستتون رو ثبت می‌کنم تا به محض رسیدن خودروی مناسب خبرتون کنیم.`,
+      );
+    }
+    case "suggest_cars": {
+      const list = (r.suggestions as (CarLite & { why?: string[] })[]) ?? [];
+      if (!list.length) {
+        const alt = ((r.alternatives_above_budget as CarLite[]) ?? [])[0];
+        return reply(
+          `با این شرایط الان خودرویی نداریم.${alt ? ` نزدیک‌ترین گزینه ${describe(alt)} هست.` : ""} اگر بخواید درخواستتون رو ثبت می‌کنم تا به محض رسیدن خودروی مناسب خبرتون کنیم.`,
+        );
+      }
+      const lines = list.map((c, i) => `${["اول", "دوم", "سوم"][i]}، ${describe(c)}${c.why?.length ? `؛ ${c.why.slice(0, 2).join(" و ")}` : ""}.`);
+      return reply(`با توجه به نیازتون این‌ها رو پیشنهاد می‌کنم: ${lines.join(" ")} اگر بخواید مقایسه‌شون می‌کنم، یا برای دیدن از نزدیک وقت بذاریم.`);
+    }
+    case "compare_cars": {
+      const diffs = (r.differences as string[]) ?? [];
+      const missing = (r.not_recorded as { title: string; fields: string[] }[]) ?? [];
+      return reply(
+        `${diffs.slice(0, 4).join(" ") || "مشخصات این دو خیلی به هم نزدیکه."}${missing.length ? " بعضی جزئیات رو کارشناس فروشمون دقیق‌تر می‌گه." : ""} کدومش به نیازتون نزدیک‌تره؟ می‌تونید تشریف بیارید هر دو رو از نزدیک ببینید.`,
       );
     }
     case "get_car_details": {
@@ -197,6 +191,13 @@ export function mockChat(messages: ChatMessage[]): string {
     return reply("خواهش می‌کنم، ممنون از تماستون. روز خوبی داشته باشید، خدانگهدار.", true);
   }
 
+  // صداقت: هیچ‌وقت ادعای انسان بودن نکن
+  if (ASK_HUMAN.test(text)) {
+    return reply(
+      "من دستیار هوشمند نمایشگاه هستم، نه یک شخص؛ ولی موجودی و قیمت‌ها رو دقیق دارم. اگر ترجیح می‌دید با همکار فروشم صحبت کنید، شماره‌تون رو بفرمایید تا تماس بگیره. دنبال چه خودرویی هستید؟",
+    );
+  }
+
   const phone = text.match(/(?:\+?98|0)?9\d{9}/)?.[0];
   if (phone) {
     const name = (
@@ -204,6 +205,16 @@ export function mockChat(messages: ChatMessage[]): string {
       text.match(/(?:^|\s)من\s+([آ-ی]{2,}(?:\s[آ-ی]{2,})?)\s+هستم/)?.[1]
     )?.replace(/\s*(هست|هستم|است|ه)$/, "");
     return tool("save_customer_info", { phone, ...(name ? { name } : {}) });
+  }
+
+  // سؤالی که داده‌اش در سیستم نیست: حدس نزن، به کارشناس ارجاع بده
+  if (NO_DATA.test(text)) {
+    if (!knownPhone) {
+      return reply(
+        "اطلاعات دقیق این مورد رو در سیستم ندارم و نمی‌خوام چیز نادرستی بگم؛ کارشناس فروشمون دقیق جواب می‌ده. شماره‌تون رو بفرمایید تا باهاتون تماس بگیرن.",
+      );
+    }
+    return tool("request_callback", { reason: content.slice(0, 200) });
   }
 
   if (/(فروشنده|مدیر|اپراتور|کارشناس فروش|ادم|انسان|باهام تماس)/.test(text)) {
@@ -232,7 +243,39 @@ export function mockChat(messages: ChatMessage[]): string {
     });
   }
 
+  if (/(مقایسه|کدوم بهتره|کدام بهتر|فرقشون|فرق این|تفاوت)/.test(text)) return tool("compare_cars", {});
+
+  // پیام‌های قبلی مشتری در همین گفت‌وگو (برای بودجه و کاربردی که قبلاً گفته)
+  const earlier = messages
+    .slice(0, messages.lastIndexOf(last))
+    .filter((m) => m.role === "user" && !/^\[(نتیجه‌ی ابزار|بررسی خودکار)/.test(m.content ?? ""))
+    .map((m) => m.content ?? "");
   const amounts = parseAmounts(content).filter((a) => a >= 1e7);
+  const usageNow = usageIn(text);
+  const usageBefore = usageIn(normalizeFa(earlier.join(" ")));
+  const prefs = ["کم مصرف", "مصرف", "نقد", "نگهداری", "قطعات", "ایمنی", "جادار", "راحت"].filter((w) => text.includes(w));
+  const asksAdvice = /(پیشنهاد|چی دارین|چی داری|چی خوبه)/.test(text);
+  const noBrand = !BRANDS.some((b) => text.includes(b));
+  if (noBrand && (usageNow.length || prefs.length || asksAdvice || (amounts.length && usageBefore.length))) {
+    const budget = amounts.length ? amounts : earlier.flatMap((e) => parseAmounts(e)).filter((a) => a >= 1e7).slice(-1);
+    const usage = [...new Set([...usageBefore, ...usageNow])];
+    // مشاور اول نیاز را می‌فهمد: بدون بودجه پیشنهاد نده، بپرس
+    if (!budget.length) {
+      return reply(
+        usage.length
+          ? "حتماً کمکتون می‌کنم. بودجه‌تون حدوداً چقدره؟ و بیشتر داخل شهر استفاده می‌کنید یا سفر هم زیاد میرید؟"
+          : "حتماً. بودجه‌تون حدوداً چقدره و بیشتر برای چه کاری می‌خواید، شهری، خانوادگی یا کار؟",
+      );
+    }
+    const args: Record<string, unknown> = {};
+    if (budget.length >= 2) {
+      args.budget_min = Math.min(...budget);
+      args.budget_max = Math.max(...budget);
+    } else args.budget_max = budget[0];
+    if (usage.length) args.usage = usage.join("، ");
+    if (prefs.length) args.priorities = prefs.join("، ");
+    return tool("suggest_cars", args);
+  }
   const brandWords = BRANDS.filter((b) => text.includes(b));
   const modelNum = text.match(/\b(206|207|405|131|111|5|7)\b/)?.[1];
   const body = ["شاسی بلند", "سدان", "هاچبک", "کراس اوور", "وانت"].find((b) => text.includes(b));

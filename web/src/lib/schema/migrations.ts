@@ -357,7 +357,106 @@ CREATE TABLE IF NOT EXISTS eval_results (
 );
 `,
   },
+  {
+    id: "0007_sales_consultant",
+    sql: String.raw`
+-- مشخصات هر مدل (نه هر خودرو) برای پیشنهاد و مقایسه: مصرف، نگهداری، قطعات، نقدشوندگی، امکانات
+-- منبع: برگه‌ی «مشخصات مدل‌ها» در اکسل موجودی. دستیار فقط از همین‌ها مقایسه می‌کند.
+CREATE TABLE IF NOT EXISTS car_specs (
+  id               bigserial PRIMARY KEY,
+  brand            text NOT NULL,
+  model            text NOT NULL,
+  trim             text,                         -- خالی یعنی همه‌ی تیپ‌های این مدل
+  match_key        text GENERATED ALWAYS AS (normalize_fa(brand || ' ' || model)) STORED,
+  trim_key         text GENERATED ALWAYS AS (normalize_fa(coalesce(trim, ''))) STORED,
+  engine           text,
+  fuel_city        numeric(4,1),                 -- لیتر در ۱۰۰ کیلومتر
+  fuel_combined    numeric(4,1),
+  maintenance      text CHECK (maintenance IN ('low', 'medium', 'high')),
+  maintenance_note text,
+  parts            text CHECK (parts IN ('easy', 'medium', 'hard')),
+  resale           text CHECK (resale IN ('high', 'medium', 'low')),
+  features         text,
+  safety           text,
+  pros             text,
+  cons             text,
+  suitable_for     text,                         -- شهری، خانوادگی، سفر، کار ...
+  source_note      text,
+  updated_at       timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (match_key, trim_key)
+);
+
+-- پیگیری فروش: مرحله‌ی هر مشتری، فروشنده، پیگیری بعدی و نتیجه‌ی مذاکره
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS source text;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS stage text NOT NULL DEFAULT 'new';
+ALTER TABLE customers ADD CONSTRAINT customers_stage_check
+  CHECK (stage IN ('new', 'contacted', 'visit_booked', 'visited', 'negotiating', 'won', 'lost'));
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS stage_updated_at timestamptz;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS assigned_to text;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS next_followup_at timestamptz;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS deal_car text;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS deal_price bigint;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS lost_reason text;
+CREATE INDEX IF NOT EXISTS customers_stage_idx ON customers (stage, next_followup_at);
+
+-- منبع مشتری‌های قبلی: از اولین گفت‌وگویش
+UPDATE customers cu SET source = sub.src FROM (
+  SELECT DISTINCT ON (customer_id) customer_id,
+         COALESCE(source, CASE WHEN channel = 'phone' THEN 'phone' ELSE NULL END) AS src
+    FROM calls WHERE customer_id IS NOT NULL ORDER BY customer_id, started_at
+) sub WHERE sub.customer_id = cu.id AND cu.source IS NULL;
+-- مشتری‌هایی که قبلاً وقت گرفته‌اند
+UPDATE customers SET stage = 'visit_booked'
+ WHERE id IN (SELECT customer_id FROM appointments WHERE status IN ('scheduled', 'confirmed'));
+UPDATE customers SET stage = 'visited'
+ WHERE id IN (SELECT customer_id FROM appointments WHERE status = 'done');
+
+-- سابقه‌ی پیگیری‌های فروشنده
+CREATE TABLE IF NOT EXISTS followups (
+  id           bigserial PRIMARY KEY,
+  customer_id  bigint NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  kind         text NOT NULL DEFAULT 'call' CHECK (kind IN ('call', 'message', 'sms', 'visit', 'note')),
+  note         text,
+  result       text,
+  created_by   text,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS followups_customer_idx ON followups (customer_id, created_at DESC);
+
+-- آزمون سناریوهای فروش پیش از انتشار عمومی
+CREATE TABLE IF NOT EXISTS sales_test_runs (
+  id          bigserial PRIMARY KEY,
+  status      text NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'failed')),
+  llm         text,
+  total       int NOT NULL DEFAULT 0,
+  done        int NOT NULL DEFAULT 0,
+  results     jsonb NOT NULL DEFAULT '[]'::jsonb,
+  error       text,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+`,
+  },
 ];
+
+// مشخصات نمونه برای نمایش (همراه خودروهای نمونه)؛ تقریبی است و باید با اطلاعات نمایشگاه جایگزین شود
+export const SAMPLE_SPECS_SQL = String.raw`
+INSERT INTO car_specs (brand, model, trim, engine, fuel_city, fuel_combined, maintenance, maintenance_note, parts, resale, features, safety, pros, cons, suitable_for, source_note) VALUES
+('پژو', '۲۰۷', NULL, '۱٫۶ لیتری TU5', 9.0, 7.5, 'low', 'سرویس دوره‌ای ارزان و همه‌جا', 'easy', 'high', 'سقف شیشه‌ای در تیپ پانوراما، شیشه‌برقی، سیستم صوتی', 'دو کیسه‌هوای جلو، ترمز ABS', 'قطعات فراوان و ارزان، نقدشوندگی بالا', 'فضای صندلی عقب محدود', 'شهری، اولین خودرو، خانواده‌ی کوچک', 'نمونه‌ی نمایشی (تقریبی)'),
+('پژو', '۲۰۶', NULL, '۱٫۴ لیتری TU3', 8.5, 7.0, 'low', 'از ارزان‌ترین‌ها در نگهداری', 'easy', 'high', 'فرمان هیدرولیک، شیشه‌برقی جلو', 'امکانات ایمنی پایه', 'مصرف کم، قطعات ارزان، فروش راحت', 'امکانات و ایمنی پایه، فضای کم', 'شهری، اولین خودرو', 'نمونه‌ی نمایشی (تقریبی)'),
+('پژو', 'پارس', NULL, '۱٫۶ لیتری TU5', 10.0, 8.3, 'low', 'قطعات همه‌جا پیدا می‌شود', 'easy', 'high', 'کولر، فرمان هیدرولیک، شیشه‌برقی', 'دو کیسه‌هوای جلو، ترمز ABS', 'صندوق و کابین جادار، نقدشوندگی بالا', 'طراحی قدیمی، مصرف کمی بیشتر', 'خانوادگی، سفر، کار', 'نمونه‌ی نمایشی (تقریبی)'),
+('سایپا', 'شاهین', NULL, '۱٫۵ لیتری', 8.5, 7.0, 'low', NULL, 'medium', 'medium', 'نمایشگر لمسی، سنسور دنده‌عقب', 'کیسه‌هوای جلو، ترمز ABS', 'طراحی جدید، مصرف مناسب', 'نقدشوندگی کمتر از پژوها', 'شهری، خانوادگی', 'نمونه‌ی نمایشی (تقریبی)'),
+('سایپا', 'کوییک', NULL, '۱٫۵ لیتری، گیربکس CVT در تیپ اتوماتیک', 9.0, 7.5, 'low', NULL, 'easy', 'medium', 'نمایشگر لمسی، گیربکس اتوماتیک در تیپ R', 'کیسه‌هوای جلو، ترمز ABS', 'ارزان‌ترین گزینه‌های اتوماتیک، مناسب ترافیک شهری', 'فضای عقب کم، بدنه‌ی سبک', 'شهری، اولین خودرو', 'نمونه‌ی نمایشی (تقریبی)'),
+('ایران خودرو', 'دنا پلاس', NULL, '۱٫۷ لیتری توربو، گیربکس اتوماتیک ۶ سرعته', 11.0, 8.8, 'medium', 'سرویس گیربکس اتوماتیک هزینه‌ی بیشتری دارد', 'medium', 'high', 'کروز کنترل، دوربین دنده‌عقب، نمایشگر لمسی', 'کیسه‌هوای جلو و جانبی، ترمز ABS، کنترل پایداری', 'شتاب خوب، کابین جادار، تقاضای بالا در بازار', 'مصرف بیشتر از مدل‌های غیرتوربو', 'خانوادگی، سفر', 'نمونه‌ی نمایشی (تقریبی)'),
+('ایران خودرو', 'تارا', NULL, '۱٫۶ لیتری، گیربکس اتوماتیک', 10.0, 8.0, 'medium', NULL, 'medium', 'high', 'نمایشگر لمسی، دوربین دنده‌عقب، استارت دکمه‌ای', 'کیسه‌هوای جلو، ترمز ABS، کنترل پایداری', 'کابین مدرن، مصرف مناسب، تقاضای بالا', 'صندوق کوچک‌تر از رقبا', 'شهری، خانوادگی', 'نمونه‌ی نمایشی (تقریبی)'),
+('کرمان موتور', 'جک S5', NULL, 'توربو، گیربکس اتوماتیک', 12.0, 10.0, 'medium', NULL, 'medium', 'medium', 'سانروف، دوربین دنده‌عقب، کروز کنترل', 'کیسه‌هوای جلو و جانبی، ترمز ABS', 'شاسی‌بلند جادار با قیمت مناسب', 'مصرف بالاتر، افت قیمت بیشتر از خودروهای داخلی', 'خانوادگی، سفر', 'نمونه‌ی نمایشی (تقریبی)'),
+('مدیران خودرو', 'فونیکس تیگو ۷ پرو', NULL, '۱٫۵ لیتری توربو، گیربکس اتوماتیک', 10.0, 8.0, 'medium', 'تا پایان گارانتی سرویس‌ها در نمایندگی', 'medium', 'medium', 'نمایشگر بزرگ، دوربین ۳۶۰ درجه، سانروف، کروز کنترل', 'شش کیسه‌هوا، ترمز ABS، کنترل پایداری', 'صفر کیلومتر با گارانتی، امکانات رفاهی زیاد', 'قیمت بالاتر، افت قیمت در سال‌های اول', 'خانوادگی، سفر', 'نمونه‌ی نمایشی (تقریبی)'),
+('تویوتا', 'کمری', NULL, '۲٫۵ لیتری هیبرید', 5.5, 5.5, 'medium', 'باتری هیبرید و قطعات اصلی گران است', 'hard', 'high', 'سیستم هیبرید، کروز کنترل، صندلی برقی', 'چند کیسه‌هوا، ترمز ABS، کنترل پایداری', 'مصرف بسیار کم، دوام و کیفیت ساخت بالا', 'قطعات گران و گاهی کمیاب', 'خانوادگی، سفر، کاری', 'نمونه‌ی نمایشی (تقریبی)'),
+('هیوندای', 'توسان', NULL, '۲٫۴ لیتری', 13.0, 10.5, 'high', 'قطعات وارداتی و گران', 'hard', 'medium', 'سانروف، کنترل صوتی روی فرمان', 'کیسه‌هوای جلو و جانبی، ترمز ABS', 'شاسی‌بلند خوش‌ساخت با خرابی کم', 'مصرف بالا، قطعات گران', 'خانوادگی، سفر', 'نمونه‌ی نمایشی (تقریبی)'),
+('سایپا', 'پراید', NULL, '۱٫۳ لیتری، دوگانه‌سوز', 8.0, 7.0, 'low', 'کم‌هزینه‌ترین نگهداری', 'easy', 'high', 'دوگانه‌سوز (بنزین و گاز)', 'امکانات ایمنی پایه', 'نگهداری بسیار ارزان، مناسب کار', 'ایمنی و امکانات پایین', 'کار، تاکسی اینترنتی، اولین خودرو', 'نمونه‌ی نمایشی (تقریبی)')
+ON CONFLICT (match_key, trim_key) DO NOTHING;
+`;
 
 // خودروهای نمونه برای نمایش؛ فقط با SEED_SAMPLE_CARS=true و وقتی جدول خودروها خالی است
 export const SAMPLE_CARS_SQL = String.raw`

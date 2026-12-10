@@ -12,6 +12,7 @@ type Result = {
   matchedRequests: number;
   errors: { row: number; message: string }[];
   warnings: { row: number; message: string }[];
+  specs: { total: number; saved: number; errors: { row: number; message: string }[] } | null;
   error?: string;
 };
 
@@ -62,11 +63,19 @@ export function InventoryUpload() {
       {error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       {result && (
         <div className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">
-          <p className="font-medium">
-            {fa(result.total)} ردیف خوانده شد: {fa(result.inserted)} خودروی جدید، {fa(result.updated)} به‌روزرسانی
-            {result.deactivated ? `، ${fa(result.deactivated)} خودرو مخفی شد` : ""}
-            {result.failed ? `، ${fa(result.failed)} ردیف خطا` : ""}.
-          </p>
+          {(result.total > 0 || !result.specs) && (
+            <p className="font-medium">
+              {fa(result.total)} ردیف خوانده شد: {fa(result.inserted)} خودروی جدید، {fa(result.updated)} به‌روزرسانی
+              {result.deactivated ? `، ${fa(result.deactivated)} خودرو مخفی شد` : ""}
+              {result.failed ? `، ${fa(result.failed)} ردیف خطا` : ""}.
+            </p>
+          )}
+          {result.specs && (
+            <p className="mt-1">
+              📋 مشخصات مدل‌ها: {fa(result.specs.saved)} مدل ذخیره شد
+              {result.specs.errors.length ? `، ${fa(result.specs.errors.length)} ردیف خطا (${result.specs.errors.slice(0, 3).map((e) => `ردیف ${fa(e.row)}: ${e.message}`).join("؛ ")})` : ""}.
+            </p>
+          )}
           {result.matchedRequests > 0 && (
             <p className="mt-1">🎯 برای {fa(result.matchedRequests)} درخواست خرید، خودروی مناسب پیدا شد (صفحه‌ی درخواست‌های خرید).</p>
           )}

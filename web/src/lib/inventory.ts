@@ -9,6 +9,7 @@ import { formatToman, normalizeFa, toEnDigits } from "./persian";
 import { getShop } from "./settings";
 import { notifyN8n } from "./n8n";
 import { invalidateCarVocab } from "./cars/names";
+import { addSpecsSheet, importSpecsSheet, isSpecsSheet, specsForExport, type SpecsImport } from "./specs";
 
 type ColKey =
   | "code" | "brand" | "model" | "trim" | "year" | "color" | "mileage_km" | "gearbox" | "fuel"
@@ -47,6 +48,8 @@ export type ImportResult = {
   errors: { row: number; message: string }[];
   warnings: { row: number; message: string }[];
   matchedRequests: number;
+  /** برگه‌ی «مشخصات مدل‌ها» اگر در فایل بود */
+  specs: SpecsImport | null;
 };
 
 // ---------- خواندن مقدار سلول ----------
@@ -121,7 +124,17 @@ function mapHeaders(headerRow: ExcelJS.Row): Map<ColKey, number> {
 export async function importInventory(buffer: Buffer, filename: string, fullSync: boolean): Promise<ImportResult> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buffer as unknown as ExcelJS.Buffer);
-  const ws = wb.worksheets.find((w) => w.rowCount > 1) ?? wb.worksheets[0];
+  // برگه‌ی موجودی: اولین برگه‌ی پر که «مشخصات مدل‌ها» یا «راهنما» نیست
+  const specsWs = wb.worksheets.find((w) => isSpecsSheet(w.name));
+  const carSheets = wb.worksheets.filter((w) => w !== specsWs && !normalizeFa(w.name).includes("راهنما"));
+  const ws = carSheets.find((w) => w.rowCount > 1) ?? carSheets[0];
+  if (!ws && !specsWs) throw new Error("فایل اکسل هیچ برگه‌ای ندارد");
+  await ensureSchema();
+  const specs = specsWs ? await importSpecsSheet(specsWs) : null;
+  // فقط مشخصات مدل‌ها (بدون برگه‌ی موجودی پر)
+  if (specs && (!ws || ws.rowCount <= 1)) {
+    return { importId: 0, total: 0, inserted: 0, updated: 0, failed: 0, deactivated: 0, errors: [], warnings: [], matchedRequests: 0, specs };
+  }
   if (!ws) throw new Error("فایل اکسل هیچ برگه‌ای ندارد");
 
   // ردیف عنوان: اولین ردیفی که «برند» و «مدل» دارد (در ۵ ردیف اول)
@@ -301,6 +314,7 @@ export async function importInventory(buffer: Buffer, filename: string, fullSync
     errors,
     warnings,
     matchedRequests,
+    specs,
   };
 }
 
@@ -374,7 +388,10 @@ const SAMPLE_ROWS: Record<string, unknown>[] = [
   { code: "A-2", brand: "تویوتا", model: "کمری", trim: "هیبرید GLX", year: 2018, color: "مشکی", mileage_km: 95000, gearbox: "اتوماتیک", fuel: "هیبرید", body_type: "سدان", condition: "کارکرده", body_status: "یک لکه رنگ", price_toman: 3900000000, negotiable: "بله", installment: "خیر", status: "موجود", description: "سرویس‌ها در نمایندگی", aliases: "کامری" },
 ];
 
-export async function buildWorkbook(rows: Record<string, unknown>[]): Promise<Buffer> {
+export async function buildWorkbook(
+  rows: Record<string, unknown>[],
+  specRows: Record<string, unknown>[] | "template" = "template",
+): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = "Car shop AI receptionist";
   const ws = wb.addWorksheet("موجودی", { views: [{ rightToLeft: true, state: "frozen", ySplit: 1 }] });
@@ -413,11 +430,17 @@ export async function buildWorkbook(rows: Record<string, unknown>[]): Promise<Bu
     "۷. دستیار هوشمند فقط خودروهای «موجود» و «رزرو» را به مشتری معرفی می‌کند.",
     "۸. ستون «نام‌های دیگر» اختیاری است: تلفظ یا نوشتار دیگر نام خودرو، جدا با ویرگول (مثلاً برای «توسان»: توسن، آی ایکس سی و پنج). دستیار این نام‌ها را در گفتگو و جستجو می‌فهمد.",
     "   شکل گفتاری عدد و حرف («دویست و شش» برای ۲۰۶، «اس فایو» برای S5) و نام‌های رایج بازار را لازم نیست بنویسید.",
+    "۹. برگه‌ی «مشخصات مدل‌ها» برای پیشنهاد و مقایسه است: برای هر مدل یک ردیف (نه هر خودرو). مصرف سوخت به لیتر در صد کیلومتر،",
+    "   هزینه‌ی نگهداری (کم/متوسط/زیاد)، قطعات (فراوان/متوسط/کمیاب)، نقدشوندگی (بالا/متوسط/پایین)، امکانات، ایمنی، نقاط قوت و ضعف.",
+    "   دستیار فقط از همین اطلاعات مقایسه می‌کند؛ هر ستونی خالی باشد، درباره‌اش حدس نمی‌زند و مشتری را به کارشناس فروش ارجاع می‌دهد.",
+    "   «تیپ» را فقط وقتی بنویسید که مشخصات یک تیپ با بقیه فرق دارد. می‌توانید فایلی با فقط همین برگه هم بارگذاری کنید.",
   ].forEach((t, i) => {
     const cell = help.getCell(`A${i + 1}`);
     cell.value = t;
     if (i === 0) cell.font = { bold: true, size: 14 };
   });
+
+  addSpecsSheet(wb, specRows);
 
   const out = await wb.xlsx.writeBuffer();
   return Buffer.from(out as ArrayBuffer);
@@ -440,5 +463,6 @@ export async function exportInventory(): Promise<Buffer> {
       installment: c.installment ? "بله" : "خیر",
       status: STATUS_FA[String(c.status)] ?? c.status,
     })),
+    await specsForExport(),
   );
 }

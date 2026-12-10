@@ -3,7 +3,7 @@
 
 import crypto from "node:crypto";
 import ExcelJS from "exceljs";
-import { cellText } from "./excel";
+import { cellText, loadWorkbook } from "./excel";
 import { ensureSchema, pool, q } from "./db";
 import { formatToman, normalizeFa, toEnDigits } from "./persian";
 import { getShop } from "./settings";
@@ -17,7 +17,7 @@ type ColKey =
   | "aliases";
 
 export const COLUMNS: { key: ColKey; header: string; aliases: string[]; width: number; options?: string[] }[] = [
-  { key: "code", header: "کد", aliases: ["کد", "کد خودرو", "code", "id"], width: 10 },
+  { key: "code", header: "کد", aliases: ["کد", "کد خودرو", "شناسه رکورد", "شناسه خودرو", "code", "id"], width: 10 },
   { key: "brand", header: "برند", aliases: ["برند", "شرکت", "سازنده", "خودروساز", "brand", "make"], width: 14 },
   { key: "model", header: "مدل", aliases: ["مدل", "نام خودرو", "خودرو", "model"], width: 16 },
   { key: "trim", header: "تیپ", aliases: ["تیپ", "نسخه", "trim"], width: 16 },
@@ -86,14 +86,45 @@ function parseBool(s: string): boolean {
   return ["بله", "دارد", "هست", "اره", "اری", "✓", "✔", "1", "true", "yes", "x", "*"].includes(normalizeFa(s));
 }
 
-function parseStatus(s: string): "available" | "reserved" | "sold" | "hidden" {
+/**
+ * وضعیت خودرو. خالی یعنی موجود (قالب اکسل). وضعیتی که شناخته نشود «مخفی» ثبت می‌شود و هشدار می‌گیرد،
+ * چون پیشنهاد دادن خودرویی که شاید فروخته شده از نگفتنش بدتر است.
+ */
+export function parseStatus(s: string): { status: "available" | "reserved" | "sold" | "hidden"; known: boolean } {
   const t = normalizeFa(s);
-  if (!t || t.includes("موجود") && !t.includes("نا")) return "available";
-  if (t.includes("رزرو") || t === "reserved") return "reserved";
-  if (t.includes("فروخته") || t.includes("فروش رفته") || t === "sold") return "sold";
-  if (t.includes("مخفی") || t.includes("ناموجود") || t === "hidden") return "hidden";
-  return "available";
+  if (!t || t === "available") return { status: "available", known: true };
+  if (t.includes("ناموجود") || t.includes("مخفی") || t === "hidden") return { status: "hidden", known: true };
+  if (t.includes("موجود")) return { status: "available", known: true }; // «موجود»، «موجود پارکینگ ۱»، «موجود نمایشگاه»
+  if (t.includes("رزرو") || t === "reserved") return { status: "reserved", known: true };
+  // «فروش» تنها در پنل‌های نمایشگاه معمولاً یعنی فروش انجام شده
+  if (t.includes("فروخته") || t.includes("فروش رفته") || t === "فروش" || t === "sold") return { status: "sold", known: true };
+  // خودرو در نمایشگاه نیست: «خروج مالک»، «خروج موقت»، «در حال استفاده»، «امانت»
+  if (t.includes("خروج") || t.includes("استفاده") || t.includes("امانت")) return { status: "hidden", known: true };
+  return { status: "hidden", known: false };
 }
+
+/**
+ * سال: عدد چهاررقمی؛ اگر هر دو سال میلادی و شمسی آمده باشد («2016-1394») سال شمسی برداشته می‌شود
+ * تا با بقیه‌ی موجودی یکدست باشد. («۱۴۰۳» → 1403، «مدل 2024» → 2024)
+ */
+export function parseYear(s: string): number | null {
+  const all = toEnDigits(s).match(/(?<!\d)(1[34]\d\d|19\d\d|20\d\d)(?!\d)/g);
+  if (!all) return null;
+  return Number(all.find((y) => y.startsWith("13") || y.startsWith("14")) ?? all[0]);
+}
+
+/** واحد قیمت از عنوان ستون: «قیمت میلیون تومان» یا «قیمت (میلیارد)» */
+function priceUnitOf(header: string): number {
+  const h = normalizeFa(header);
+  if (h.includes("میلیارد")) return 1e9;
+  if (h.includes("میلیون")) return 1e6;
+  if (h.includes("هزار")) return 1e3;
+  return 1;
+}
+
+/** قیمت خودرو باید در این بازه باشد؛ بیرون از آن «قیمت نامشخص» ثبت می‌شود تا دستیار عدد اشتباه نگوید */
+export const PRICE_MIN = 50_000_000;
+export const PRICE_MAX = 1_000_000_000_000;
 
 /** ستون‌های فایل را با عنوان‌ها تطبیق می‌دهد (اول تطابق دقیق، بعد شامل‌بودن) */
 function mapHeaders(headerRow: ExcelJS.Row): Map<ColKey, number> {
@@ -122,12 +153,24 @@ function mapHeaders(headerRow: ExcelJS.Row): Map<ColKey, number> {
 // ---------- وارد کردن ----------
 
 export async function importInventory(buffer: Buffer, filename: string, fullSync: boolean): Promise<ImportResult> {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer as unknown as ExcelJS.Buffer);
+  const wb = await loadWorkbook(buffer);
   // برگه‌ی موجودی: اولین برگه‌ی پر که «مشخصات مدل‌ها» یا «راهنما» نیست
   const specsWs = wb.worksheets.find((w) => isSpecsSheet(w.name));
   const carSheets = wb.worksheets.filter((w) => w !== specsWs && !normalizeFa(w.name).includes("راهنما"));
-  const ws = carSheets.find((w) => w.rowCount > 1) ?? carSheets[0];
+  // برگه‌ی موجودی: برگه‌ای که بیشترین ستون شناخته‌شده (برند و مدل و قیمت و وضعیت و …) را دارد؛
+  // فایل‌هایی که چند برگه‌ی فهرست برند و مدل هم دارند، برگه‌ی خودروها را درست پیدا کنند
+  const scored = carSheets
+    .map((w) => {
+      let best = 0;
+      for (let r = 1; r <= Math.min(5, w.rowCount); r++) {
+        const m = mapHeaders(w.getRow(r));
+        if (m.has("brand") && m.has("model")) best = Math.max(best, m.size + (m.has("price_toman") ? 2 : 0));
+      }
+      return { w, best };
+    })
+    .filter((x) => x.w.rowCount > 1);
+  scored.sort((a, b) => b.best - a.best || b.w.rowCount - a.w.rowCount);
+  const ws = scored[0]?.w ?? carSheets[0];
   if (!ws && !specsWs) throw new Error("فایل اکسل هیچ برگه‌ای ندارد");
   await ensureSchema();
   const specs = specsWs ? await importSpecsSheet(specsWs) : null;
@@ -156,6 +199,10 @@ export async function importInventory(buffer: Buffer, filename: string, fullSync
   const cars: { row: number; data: CarInput }[] = [];
   const errors: ImportResult["errors"] = [];
   const warnings: ImportResult["warnings"] = [];
+  const priceUnit = cols.has("price_toman") ? priceUnitOf(cellText(ws.getRow(headerRowNo).getCell(cols.get("price_toman")!).value)) : 1;
+  /** وضعیت‌های ناشناخته و قیمت‌های غیرعادی یک بار با تعداد گزارش می‌شوند */
+  const unknownStatus = new Map<string, { row: number; count: number }>();
+  const badPrices: { row: number; text: string }[] = [];
 
   for (let r = headerRowNo + 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r);
@@ -168,15 +215,33 @@ export async function importInventory(buffer: Buffer, filename: string, fullSync
       continue;
     }
     let price = parseNumber(get("price_toman"));
-    if (price != null && price > 0 && price < 100000) {
+    if (price != null && priceUnit > 1 && !/(میلیارد|میلیون|هزار)/.test(get("price_toman"))) price = price * priceUnit;
+    else if (price != null && price > 0 && price < 100000) {
       warnings.push({ row: r, message: `قیمت ${price} کوچک بود؛ به عنوان میلیون تومان در نظر گرفته شد` });
       price = price * 1e6;
     }
     if (get("price_toman") && price == null) {
-      errors.push({ row: r, message: `قیمت «${get("price_toman")}» عدد نیست` });
-      continue;
+      // قیمت منفی («-2») هم مثل قیمت غیرعادی است: ردیف ثبت می‌شود، بدون قیمت
+      const negative = /^\s*[-−]/.test(get("price_toman")) && parseNumber(get("price_toman").replace(/^\s*[-−]/, "")) != null;
+      if (!negative) {
+        errors.push({ row: r, message: `قیمت «${get("price_toman")}» عدد نیست` });
+        continue;
+      }
+      badPrices.push({ row: r, text: get("price_toman") });
     }
-    const year = parseNumber(get("year"));
+    if (price != null && price !== 0 && (price < PRICE_MIN || price > PRICE_MAX)) {
+      badPrices.push({ row: r, text: get("price_toman") });
+      price = null;
+    }
+    if (price === 0) price = null; // صفر یعنی قیمت وارد نشده
+    const st = parseStatus(get("status"));
+    if (!st.known) {
+      const key = get("status");
+      const u = unknownStatus.get(key) ?? { row: r, count: 0 };
+      u.count++;
+      unknownStatus.set(key, u);
+    }
+    const year = parseYear(get("year"));
     const mileage = parseNumber(get("mileage_km"));
     let condition = get("condition");
     if (!condition) condition = mileage === 0 ? "صفر" : "کارکرده";
@@ -210,10 +275,23 @@ export async function importInventory(buffer: Buffer, filename: string, fullSync
         price_toman: price,
         negotiable: parseBool(get("negotiable")),
         installment: parseBool(get("installment")),
-        status: parseStatus(get("status")),
+        status: st.status,
         description: get("description") || null,
         aliases: get("aliases") || null,
       },
+    });
+  }
+
+  for (const [value, u] of unknownStatus) {
+    warnings.push({
+      row: u.row,
+      message: `وضعیت «${value}» شناخته نشد؛ ${u.count.toLocaleString("fa-IR")} خودرو «مخفی» ثبت شد تا به مشتری پیشنهاد نشود. اگر یعنی موجود، در فایل «موجود» بنویسید.`,
+    });
+  }
+  if (badPrices.length) {
+    warnings.push({
+      row: badPrices[0].row,
+      message: `${badPrices.length.toLocaleString("fa-IR")} قیمت غیرعادی بود (منفی، کمتر از ۵۰ میلیون یا بیشتر از هزار میلیارد تومان؛ مثلاً «${badPrices[0].text}» در ردیف ${badPrices[0].row.toLocaleString("fa-IR")})؛ این خودروها «قیمت اعلام نشده» ثبت شدند و دستیار قیمتشان را به کارشناس فروش ارجاع می‌دهد.`,
     });
   }
 

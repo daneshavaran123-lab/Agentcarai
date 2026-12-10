@@ -15,6 +15,30 @@ const BRANDS = [
   "هوندا", "شورولت", "فورد", "لندکروز", "پرادو", "ام وی ام", "بیوک", "اپل", "سانگ یانگ", "رانگلر",
 ].map(normalizeFa);
 
+/**
+ * نام برندها و مدل‌های موجودی واقعی از خلاصه‌ای که در پیام سیستم آمده («برندها و مدل‌ها: کیا (اپتیما)؛ …»)،
+ * تا دستیار نمایشی با موجودی هر نمایشگاهی (نه فقط فهرست بالا) جستجو کند.
+ */
+function inventoryNames(system: string): string[] {
+  const line = system.match(/برندها و مدل‌ها: (.*?)\.(?: بازه| قیمت|\s*$)/m)?.[1];
+  if (!line) return [];
+  const names = line.split("؛ ").flatMap((part) => {
+    const m = part.match(/^(.*?) \((.*)\)$/);
+    return m ? [m[1], ...m[2].split("، ")] : [part];
+  });
+  return [...new Set(names.map((n) => normalizeFa(n).trim()).filter((n) => n.length >= 2))];
+}
+
+function nameIn(text: string, names: string[]): string | undefined {
+  const lower = text.toLowerCase();
+  return names
+    .sort((a, b) => b.length - a.length)
+    .find((n) => {
+      const re = new RegExp(`(^|[^\\p{L}\\p{N}])${n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "u");
+      return re.test(lower);
+    });
+}
+
 /** کاربرد خودرو: کلمه‌ی کامل، تا «کارکرد» و «کارشناس» کاربرد «کار» حساب نشوند */
 const USAGE: [string, RegExp][] = [
   ["خانواده", /(^|\s)خانواد/],
@@ -49,7 +73,8 @@ function tool(name: string, args: Record<string, unknown>) {
 type CarLite = { code: string; title: string; year: number | null; mileage_text: string; price_text: string };
 
 function describe(c: CarLite) {
-  return `${c.title}${c.year ? ` مدل ${toFaDigits(c.year)}` : ""}، ${c.mileage_text}، به قیمت ${c.price_text}`;
+  const price = c.price_text === "قیمت اعلام نشده" ? "قیمتش را کارشناس فروش اعلام می‌کند" : `به قیمت ${c.price_text}`;
+  return `${c.title}${c.year ? ` مدل ${toFaDigits(c.year)}` : ""}، ${c.mileage_text}، ${price}`;
 }
 
 function replyToToolResult(name: string, r: Record<string, unknown>): string {
@@ -72,7 +97,7 @@ function replyToToolResult(name: string, r: Record<string, unknown>): string {
       if (cars.length) {
         const [a, b] = cars;
         return reply(
-          `در این بازه ${toFaDigits(cars.length)} مورد داریم. ${describe(a)}.${b ? ` همچنین ${describe(b)}.` : ""} کدوم رو بیشتر می‌پسندید؟ اگر بخواید براتون وقت بازدید می‌ذارم.`,
+          `${toFaDigits(cars.length)} مورد داریم. ${describe(a)}.${b ? ` همچنین ${describe(b)}.` : ""} کدوم رو بیشتر می‌پسندید؟ اگر بخواید براتون وقت بازدید می‌ذارم.`,
         );
       }
       const alt = ((r.alternatives_above_budget as CarLite[]) ?? [])[0];
@@ -266,7 +291,8 @@ export function mockChat(messages: ChatMessage[]): string {
   const usageBefore = usageIn(normalizeFa(earlier.join(" ")));
   const prefs = ["کم مصرف", "مصرف", "نقد", "نگهداری", "قطعات", "ایمنی", "جادار", "راحت"].filter((w) => text.includes(w));
   const asksAdvice = /(پیشنهاد|چی دارین|چی داری|چی خوبه)/.test(text);
-  const noBrand = !BRANDS.some((b) => text.includes(b));
+  const invName = nameIn(text, inventoryNames(system));
+  const noBrand = !BRANDS.some((b) => text.includes(b)) && !invName;
   if (noBrand && (usageNow.length || prefs.length || asksAdvice || (amounts.length && usageBefore.length))) {
     const budget = amounts.length ? amounts : earlier.flatMap((e) => parseAmounts(e)).filter((a) => a >= 1e7).slice(-1);
     const usage = [...new Set([...usageBefore, ...usageNow])];
@@ -292,9 +318,10 @@ export function mockChat(messages: ChatMessage[]): string {
   const body = ["شاسی بلند", "سدان", "هاچبک", "کراس اوور", "وانت"].find((b) => text.includes(b));
   const gearbox = text.includes("اتومات") ? "اتوماتیک" : text.includes("دنده ای") ? "دنده ای" : undefined;
   const condition = text.includes("صفر") ? "صفر" : text.includes("کارکرده") ? "کارکرده" : undefined;
-  if (amounts.length || brandWords.length || body || gearbox) {
+  if (amounts.length || brandWords.length || invName || body || gearbox) {
     const args: Record<string, unknown> = {};
-    if (brandWords.length) args.query = [brandWords[0], modelNum].filter(Boolean).join(" ");
+    if (invName) args.query = invName;
+    else if (brandWords.length) args.query = [brandWords[0], modelNum].filter(Boolean).join(" ");
     if (amounts.length >= 2) {
       args.budget_min = Math.min(...amounts);
       args.budget_max = Math.max(...amounts);

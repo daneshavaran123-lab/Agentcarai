@@ -1,7 +1,6 @@
 // فهرست نمونه‌ها (اکسل یا CSV): نام فایل صوتی، متن درست، خودرو، برچسب
 
-import ExcelJS from "exceljs";
-import { cellText } from "../excel";
+import { cellText, loadWorkbook } from "../excel";
 import { normalizeFa } from "../persian";
 
 export type ManifestRow = { file: string; text: string; car: string; tags: string };
@@ -61,8 +60,7 @@ export function parseCsv(text: string): string[][] {
 export async function parseManifest(data: Buffer, filename: string): Promise<ManifestRow[]> {
   let grid: string[][];
   if (/\.xlsx$/i.test(filename)) {
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(data as unknown as ExcelJS.Buffer);
+    const wb = await loadWorkbook(data);
     const ws = wb.worksheets.find((w) => w.rowCount > 1) ?? wb.worksheets[0];
     if (!ws) throw new Error("فایل اکسل خالی است");
     grid = [];

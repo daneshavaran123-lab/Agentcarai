@@ -20,12 +20,14 @@ async function inventoryOverview(): Promise<string> {
   );
   if (!rows.length) return "در حال حاضر خودرویی در موجودی ثبت نشده است.";
   const total = rows.reduce((s, r) => s + r.n, 0);
-  const min = Math.min(...rows.map((r) => r.min ?? Infinity));
-  const max = Math.max(...rows.map((r) => r.max ?? 0));
+  const prices = rows.flatMap((r) => [r.min, r.max]).filter((p) => p != null).map(Number);
   const brands = rows.map((r) => `${r.brand} (${r.models.slice(0, 8).join("، ")})`).join("؛ ");
-  return `${toFaDigits(total)} خودروی موجود. برندها و مدل‌ها: ${brands}. بازه‌ی قیمت تقریبی: ${toFaDigits(
-    Math.round(min / 1e6),
-  )} تا ${toFaDigits(Math.round(max / 1e6))} میلیون تومان.`;
+  const range = prices.length
+    ? ` بازه‌ی قیمت تقریبی: ${toFaDigits(Math.round(Math.min(...prices) / 1e6))} تا ${toFaDigits(
+        Math.round(Math.max(...prices) / 1e6),
+      )} میلیون تومان.`
+    : " قیمت هیچ‌کدام هنوز اعلام نشده است.";
+  return `${toFaDigits(total)} خودروی موجود. برندها و مدل‌ها: ${brands}.${range}`;
 }
 
 function toolsAsText(mode: "native" | "json"): string {
@@ -139,6 +141,7 @@ ${
   }
 - در هر نوبت فقط یک سؤال بپرس و منتظر جواب بمان.
 - قیمت را همیشه دقیقاً از فیلد price_text نتیجه‌ی ابزار ${chat ? "بنویس" : "و با حروف بگو"}. کارکرد را از mileage_text بگو.
+- اگر price_text «قیمت اعلام نشده» بود، هیچ عدد یا حدودی نگو؛ بگو قیمت این خودرو را کارشناس فروش اعلام می‌کند و پیشنهاد بده با request_callback شماره‌شان ثبت شود تا تماس بگیرند.
 - اگر مشتری پرسید آدم هستی یا ربات، صادقانه بگو دستیار هوشمند نمایشگاه هستی و اگر بخواهد، درخواست تماس همکار فروش را ثبت می‌کنی.
 
 # روند مشاوره‌ی فروش

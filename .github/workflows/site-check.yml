@@ -12,6 +12,10 @@ on:
         description: "یک پیام آزمایشی «سلام» هم بفرستد؟ (یک گفت‌وگوی کوتاه با منبع site-check در پنل ثبت می‌شود و چند تومان هزینه دارد)"
         type: boolean
         default: false
+      voice:
+        description: "یک جمله‌ی صوتی فارسی ساختگی (espeak) هم بفرستد تا متن شنیده‌شده و زمان‌ها دیده شود؟"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,3 +55,24 @@ jobs:
             echo "the model did not answer: the site used its fallback reply (see /admin/status and the Liara logs)"
             exit 1
           fi
+      - name: One test voice message (only when asked)
+        if: ${{ inputs.voice }}
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          sudo apt-get install -y -qq espeak-ng > /dev/null
+          espeak-ng -v fa -s 140 -w speech.wav "سلام، وقت بخیر. تارا سفید دارین؟ قیمتش چنده؟"
+          start=$(curl -s -m 30 -X POST "$URL/api/call/start" -H 'content-type: application/json' -d '{"mode":"voice","source":"site-check","withAudio":false}')
+          id=$(printf '%s' "$start" | jq -r '.callId // empty')
+          if [ -z "$id" ]; then echo "start failed: $(printf '%s' "$start" | head -c 300)"; exit 1; fi
+          for i in 1 2; do
+            t0=$(date +%s.%N)
+            turn=$(curl -s -m 120 -X POST "$URL/api/call/turn" -F "callId=$id" -F withAudio=true -F "audio=@speech.wav;type=audio/wav")
+            t1=$(date +%s.%N)
+            echo "--- try $i (whole request: $(echo "$t1 - $t0" | bc) s)"
+            echo "heard: $(printf '%s' "$turn" | jq -r '.userText // .error // "?"')"
+            echo "reply: $(printf '%s' "$turn" | jq -r '.reply // ""')"
+            echo "timings: $(printf '%s' "$turn" | jq -c '.timings // {}')"
+            echo "voice: $(printf '%s' "$turn" | jq -r 'if .audio then "yes (\(.audio.mime))" else "no" end')"
+          done
+          curl -s -m 30 -X POST "$URL/api/call/end" -H 'content-type: application/json' -d "{\"callId\":\"$id\"}" > /dev/null || true

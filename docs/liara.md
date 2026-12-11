@@ -78,6 +78,7 @@ liara env set --app davoodi-aicar \
 
 | متغیر | توضیح |
 |---|---|
+| `DITFA_API_KEY` | ساده‌ترین راه وصل کردن هوش مصنوعی: فقط کلید دیتفا. مدل زبانی `ditfa/fa-live-v1` و گفتار به متن (ویسپر، `whisper-1`) خودشان تنظیم می‌شوند و دکمه‌ی میکروفون ظاهر می‌شود. اختیاری: `DITFA_STT_MODEL` (نام دیگر مدل ویسپر، یا `off`)، `DITFA_LLM_MODEL`، و برای پاسخ صوتی `DITFA_TTS_MODEL` و `DITFA_TTS_VOICE`. هر متغیر `LLM_*`/`STT_*`/`TTS_*` و موتورهای پنل بر این مقدم‌اند ([providers.md](providers.md)) |
 | `SEED_SAMPLE_CARS` | `true` فقط برای نمایش: اگر جدول خودروها خالی باشد ۱۲ خودروی نمونه اضافه می‌شود |
 | `EMBED_ALLOWED_ORIGINS` | سایت‌هایی که می‌توانند ابزارک را نشان دهند، مثلاً `https://davoudi.ir https://www.davoudi.ir` (خالی = همه) |
 | `PUBLIC_APP_URL` | اگر کد ابزارک در پنل دامنه‌ی اشتباه نشان داد: `https://ai.davoudi.ir` |

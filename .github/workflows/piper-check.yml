@@ -25,7 +25,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Fetch Piper and the Ganji voice
-        run: bash scripts/fetch-piper.sh
+        run: node scripts/fetch-piper.mjs --force && test -x piper/piper
 
       - name: Voice repository version and model card
         run: |

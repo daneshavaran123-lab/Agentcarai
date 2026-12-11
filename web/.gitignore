@@ -43,5 +43,6 @@ next-env.d.ts
 # unit tests
 /.test-build
 
-# Piper و صدای فارسی؛ هنگام استقرار دانلود می‌شود (scripts/fetch-piper.sh)
+# Piper و صدای فارسی؛ هنگام ساخت لیارا دانلود می‌شود (scripts/fetch-piper.mjs)
 /piper/
+/.piper-fetch

@@ -1,0 +1,38 @@
+# فایل صدای فارسی Ganji را (از commit ثابت مخزن rhasspy/piper-voices، با sha256 ثابت) در Releases همین مخزن می‌گذارد
+# تا سرور ساخت لیارا آن را از گیت‌هاب بگیرد. یک بار کافی است.
+# مجوز: داده‌های صدا CC0، مخزن صداها MIT (کارت مدل همراه فایل‌هاست).
+name: Piper voice release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download the voice and check it
+        run: |
+          base="https://huggingface.co/rhasspy/piper-voices/resolve/a71e68ee0ba811eb9dccd018bcc7c824aaf3ac3e/fa/fa_IR/ganji/medium"
+          for f in fa_IR-ganji-medium.onnx fa_IR-ganji-medium.onnx.json MODEL_CARD; do
+            curl -fsSL --retry 4 -o "$f" "$base/$f"
+          done
+          echo "6a98504bb77dc2fd3a863c977d37e67a6a525fdf661917385d569a3ff78e6cae  fa_IR-ganji-medium.onnx" | sha256sum -c -
+          cat MODEL_CARD
+
+      - name: Publish as a release of this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=piper-voice-ganji-v1
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$tag" fa_IR-ganji-medium.onnx fa_IR-ganji-medium.onnx.json MODEL_CARD --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" fa_IR-ganji-medium.onnx fa_IR-ganji-medium.onnx.json MODEL_CARD \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Piper Persian voice: Ganji (fa_IR-ganji-medium)" \
+              --notes "Persian voice for Piper, copied unchanged from rhasspy/piper-voices (commit a71e68e, fa/fa_IR/ganji/medium) so the Liara build can download it from GitHub. Voice data: CC0 (see MODEL_CARD; fine-tuned from the fa_IR Amir voice, also CC0). rhasspy/piper-voices is MIT licensed. sha256 of the .onnx: 6a98504bb77dc2fd3a863c977d37e67a6a525fdf661917385d569a3ff78e6cae"
+          fi

@@ -11,6 +11,7 @@ const PRESETS: Record<ServiceKind, { provider: string; label: string; config: Re
   stt: [
     { provider: "http", label: "سرویس ابری HTTP", config: { FILE_FIELD: "file", RESPONSE_PATH: "text" } },
     { provider: "openai", label: "سازگار با OpenAI (Whisper یا مدل متن‌باز روی سرور خودتان)", config: { MODEL: "whisper-1", PROMPT: "auto" } },
+    { provider: "chat", label: "مدل چتی که صدا می‌شنود (مثل Gemini در هوش مصنوعی لیارا)", config: { MODEL: "google/gemini-3-flash-preview", PROMPT: "auto" } },
   ],
   llm: [{ provider: "openai", label: "سازگار با OpenAI", config: { TOOL_MODE: "json" } }],
   tts: [

@@ -1,19 +1,56 @@
 // کمک‌تابع‌های مشترک برای اتصال به سرویس‌های گفتار
 
+const d = (n: string, fallback: string) => process.env[n]?.trim() || fallback;
+
+/** مدل پیش‌فرض هوش مصنوعی لیارا، هم برای گفت‌وگو و هم برای شنیدن صدا */
+export const LIARA_DEFAULT_MODEL = "google/gemini-3-flash-preview";
+
 /**
- * سرویس آماده: با یک متغیر، مدل زبانی و گفتار به متن خودشان تنظیم می‌شوند.
- * DITFA_API_KEY=… ⇒ مدل زبانی ditfa/fa-live-v1 و گفتار به متن whisper-1 از gateway.ditfa.com
- * هر متغیر LLM_* / STT_* / TTS_* که صریح گذاشته شود بر این‌ها مقدم است؛ موتورهای پنل هم همین‌طور.
+ * هوش مصنوعی لیارا با دو متغیر: LIARA_AI_URL (نشانی پایه از پنل لیارا) و LIARA_AI_KEY (کلید).
+ * ⇒ مدل زبانی و گفتار به متن (همان مدل، صدا را مستقیم می‌شنود) از همان سرویس.
+ * اختیاری: LIARA_AI_MODEL ، LIARA_STT_MODEL (off = بدون گفتار؛ آن‌وقت اگر DITFA_API_KEY باشد ویسپر دیتفا)
+ * و LIARA_AI_REASONING (مثلاً low برای پاسخ سریع‌تر، اگر سرویس پشتیبانی کند).
+ */
+function liaraPreset(): Record<string, string> | null {
+  const key = process.env.LIARA_AI_KEY?.trim();
+  const url = process.env.LIARA_AI_URL?.trim();
+  if (!key || !url) return null;
+  const base = url.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+  const model = d("LIARA_AI_MODEL", LIARA_DEFAULT_MODEL);
+  const sttModel = d("LIARA_STT_MODEL", model);
+  const reasoning = d("LIARA_AI_REASONING", "");
+  return {
+    LLM_PROVIDER: "openai",
+    LLM_BASE_URL: base,
+    LLM_MODEL: model,
+    LLM_API_KEY: key,
+    LLM_TOOL_MODE: "json",
+    // مدل‌های «فکرکننده» توکن فکر را هم از همین سقف کم می‌کنند؛ سقف کم یعنی پاسخ خالی
+    LLM_MAX_TOKENS: "4000",
+    ...(reasoning ? { LLM_REASONING_EFFORT: reasoning } : {}),
+    ...(sttModel !== "off"
+      ? {
+          STT_PROVIDER: "chat",
+          STT_BASE_URL: base,
+          STT_MODEL: sttModel,
+          STT_API_KEY: key,
+          ...(reasoning ? { STT_REASONING_EFFORT: reasoning } : {}),
+        }
+      : {}),
+  };
+}
+
+/**
+ * دیتفا با یک متغیر: DITFA_API_KEY=… ⇒ مدل زبانی ditfa/fa-live-v1 و گفتار به متن whisper-1 از gateway.ditfa.com
  * اختیاری: DITFA_BASE_URL ، DITFA_LLM_MODEL ، DITFA_STT_MODEL (off = بدون گفتار) ، DITFA_TTS_MODEL و DITFA_TTS_VOICE
  */
-function presetValue(name: string): string | undefined {
+function ditfaPreset(): Record<string, string> | null {
   const key = process.env.DITFA_API_KEY?.trim();
-  if (!key) return undefined;
-  const d = (n: string, fallback: string) => process.env[n]?.trim() || fallback;
+  if (!key) return null;
   const base = d("DITFA_BASE_URL", "https://gateway.ditfa.com/v1");
   const sttModel = d("DITFA_STT_MODEL", "whisper-1");
   const ttsModel = d("DITFA_TTS_MODEL", "");
-  const values: Record<string, string> = {
+  return {
     LLM_PROVIDER: "openai",
     LLM_BASE_URL: base,
     LLM_MODEL: d("DITFA_LLM_MODEL", "ditfa/fa-live-v1"),
@@ -26,7 +63,26 @@ function presetValue(name: string): string | undefined {
       ? { TTS_PROVIDER: "openai", TTS_BASE_URL: base, TTS_MODEL: ttsModel, TTS_VOICE: d("DITFA_TTS_VOICE", "alloy"), TTS_API_KEY: key }
       : {}),
   };
-  return values[name];
+}
+
+/**
+ * سرویس‌های آماده: هر متغیر LLM_* / STT_* / TTS_* که صریح گذاشته شود بر این‌ها مقدم است؛ موتورهای پنل هم همین‌طور.
+ * اگر هر دو باشند، هر بخش (مدل زبانی / گفتار به متن / صدا) اول از لیارا و اگر لیارا نداشت از دیتفا می‌آید.
+ * هر بخش کامل از یک سرویس می‌آید تا نشانی یکی و کلید دیگری قاطی نشوند.
+ */
+function presetValue(name: string): string | undefined {
+  const part = name.split("_")[0] + "_";
+  for (const p of [liaraPreset(), ditfaPreset()]) {
+    if (p && (part + "PROVIDER") in p) return p[name];
+  }
+  return undefined;
+}
+
+/** کدام سرویس آماده فعال است (برای صفحه‌ی وضعیت) */
+export function presetInfo(): { liara: "ok" | "no_url" | "no_key" | null; ditfa: boolean } {
+  const k = Boolean(process.env.LIARA_AI_KEY?.trim());
+  const u = Boolean(process.env.LIARA_AI_URL?.trim());
+  return { liara: k && u ? "ok" : k ? "no_url" : u ? "no_key" : null, ditfa: Boolean(process.env.DITFA_API_KEY?.trim()) };
 }
 
 export function env(name: string, fallback = ""): string {
@@ -77,4 +133,13 @@ export function extraFields(cfg: Cfg, name: string): Record<string, string> {
     console.warn(`${name} یک JSON معتبر نیست`);
     return {};
   }
+}
+
+/** متن پیام: رشته، یا آرایه‌ای از بخش‌ها ({type:"text", text}) که بعضی درگاه‌ها برمی‌گردانند */
+export function messageText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((p) => (typeof p === "string" ? p : p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : ""))
+    .join("");
 }

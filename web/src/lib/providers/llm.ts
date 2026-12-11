@@ -4,7 +4,7 @@
 // برای تست بدون کلید: LLM_PROVIDER=mock
 
 import { mockChat } from "../agent/mock";
-import { authHeaders, type Cfg } from "./http";
+import { authHeaders, messageText, type Cfg } from "./http";
 
 export type ToolCall = { id: string; name: string; arguments: string };
 
@@ -75,9 +75,12 @@ class OpenAICompatibleProvider implements LlmProvider {
       model: env("MODEL"),
       messages,
       temperature: req.temperature ?? Number(env("TEMPERATURE", "0.3")),
-      max_tokens: req.maxTokens ?? Number(env("MAX_TOKENS", "700")),
+      // سقف تنظیم‌شده هیچ‌وقت پایین‌تر نمی‌رود: مدل‌های فکرکننده توکن فکر را هم از همین سقف کم می‌کنند
+      max_tokens: Math.max(req.maxTokens ?? 0, Number(env("MAX_TOKENS", "700")) || 700),
       stream: false,
     };
+    const effort = env("REASONING_EFFORT");
+    if (effort) body.reasoning_effort = effort;
     if (req.tools?.length && this.toolMode === "native") {
       body.tools = req.tools.map((t) => ({ type: "function", function: t }));
       body.tool_choice = "auto";
@@ -114,10 +117,14 @@ class OpenAICompatibleProvider implements LlmProvider {
                 : JSON.stringify(t.function?.arguments ?? {}),
           }),
         );
-        return { content: typeof msg.content === "string" ? msg.content : "", toolCalls };
+        const content = messageText(msg.content);
+        if (!content.trim() && !toolCalls.length && data?.choices?.[0]?.finish_reason === "length") {
+          throw new Error("LLM: پاسخ خالی ماند چون سقف توکن پر شد؛ MAX_TOKENS را بیشتر کنید");
+        }
+        return { content, toolCalls };
       } catch (e) {
         lastErr = e;
-        if (e instanceof Error && e.message.startsWith("LLM HTTP 4")) throw e;
+        if (e instanceof Error && (e.message.startsWith("LLM HTTP 4") || e.message.startsWith("LLM: "))) throw e;
       }
     }
     throw lastErr instanceof Error ? lastErr : new Error("LLM request failed");

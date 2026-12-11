@@ -183,9 +183,10 @@ export async function aiStatus() {
   const [stt, stt2, llm, tts, s] = await Promise.all([getPrimaryStt(), getSecondaryStt(), getLlm(), getTts(), getAiSettings()]);
   return {
     stt: stt?.name ?? null,
+    sttId: stt?.id ?? null,
     sttSecondary: stt2?.name ?? null,
     sttRecheck: s.sttRecheck,
-    llm: { name: llm.name, model: llm.model, toolMode: llm.toolMode, mock: llm.id === "mock" },
+    llm: { id: llm.id, name: llm.name, model: llm.model, toolMode: llm.toolMode, mock: llm.id === "mock" },
     tts: tts?.name ?? null,
   };
 }
@@ -203,9 +204,9 @@ export function toPublic(s: AiSettings): PublicAiSettings {
 const CONFIG_KEYS = new Set([
   "URL", "BASE_URL", "MODEL", "FILE_FIELD", "EXTRA_FIELDS", "RESPONSE_PATH", "CONFIDENCE_PATH", "RESPONSE_FORMAT",
   "PROMPT", "VOCAB_MAX", "AUTH_HEADER", "AUTH_PREFIX", "TIMEOUT_MS", "TOOL_MODE", "TEMPERATURE", "MAX_TOKENS",
-  "BODY_TEMPLATE", "RESPONSE_TYPE", "VOICE",
+  "BODY_TEMPLATE", "RESPONSE_TYPE", "VOICE", "REASONING_EFFORT",
 ]);
-const PROVIDERS: Record<ServiceKind, string[]> = { stt: ["http", "openai"], llm: ["openai", "mock"], tts: ["http", "openai"] };
+const PROVIDERS: Record<ServiceKind, string[]> = { stt: ["http", "openai", "chat"], llm: ["openai", "mock"], tts: ["http", "openai"] };
 
 /**
  * ذخیره‌ی تنظیمات. keys: کلید تازه‌ی هر موتور (رشته = جایگزین، null = حذف، نبودن = بدون تغییر)

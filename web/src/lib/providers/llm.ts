@@ -4,7 +4,7 @@
 // برای تست بدون کلید: LLM_PROVIDER=mock
 
 import { mockChat } from "../agent/mock";
-import { authHeaders, messageText, type Cfg } from "./http";
+import { authHeaders, messageText, reasoningFor, rejectedReasoning, type Cfg } from "./http";
 
 export type ToolCall = { id: string; name: string; arguments: string };
 
@@ -103,7 +103,7 @@ class OpenAICompatibleProvider implements LlmProvider {
       max_tokens: Math.max(req.maxTokens ?? 0, Number(env("MAX_TOKENS", "700")) || 700),
       stream: false,
     };
-    const effort = env("REASONING_EFFORT");
+    const effort = reasoningFor(baseUrl, String(body.model), env("REASONING_EFFORT"));
     if (effort) body.reasoning_effort = effort;
     if (req.tools?.length && this.toolMode === "native") {
       body.tools = req.tools.map((t) => ({ type: "function", function: t }));
@@ -122,6 +122,11 @@ class OpenAICompatibleProvider implements LlmProvider {
         });
         if (!res.ok) {
           const text = await res.text().catch(() => "");
+          if (body.reasoning_effort && rejectedReasoning(baseUrl, String(body.model), res.status)) {
+            delete body.reasoning_effort;
+            attempt--;
+            continue;
+          }
           const err = new Error(`LLM HTTP ${res.status}: ${text.slice(0, 300)}`);
           if (res.status >= 500 || res.status === 429) {
             lastErr = err;

@@ -11,7 +11,7 @@
 //   openai: فیلد prompt (متن راهنما) — PROMPT=auto (پیش‌فرض) | off | متن دلخواه
 //   http:   در EXTRA_FIELDS جای‌نگهدارهای {{vocab}} ، {{vocab_lines}} ، {{vocab_json}} و {{prompt}}
 
-import { authHeaders, extraFields, getByPath, messageText, type Cfg } from "./http";
+import { authHeaders, extraFields, getByPath, messageText, reasoningFor, rejectedReasoning, type Cfg } from "./http";
 
 /** واژه‌های مهم برای این تماس (نام خودروها) */
 export type SttHints = { vocab: string[]; prompt: string };
@@ -177,15 +177,24 @@ class ChatAudioStt implements SttProvider {
       max_tokens: Number(cfg("MAX_TOKENS", "2000")) || 2000,
       stream: false,
     };
-    const effort = cfg("REASONING_EFFORT");
+    const effort = reasoningFor(base, model, cfg("REASONING_EFFORT"));
     if (effort) body.reasoning_effort = effort;
-    const res = await fetch(`${base}/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders(cfg) },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs(cfg)),
-    });
-    if (!res.ok) throw new Error(`STT HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const send = () =>
+      fetch(`${base}/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders(cfg) },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs(cfg)),
+      });
+    let res = await send();
+    if (!res.ok) {
+      const errText = await res.text();
+      if (body.reasoning_effort && rejectedReasoning(base, model, res.status)) {
+        delete body.reasoning_effort;
+        res = await send();
+        if (!res.ok) throw new Error(`STT HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      } else throw new Error(`STT HTTP ${res.status}: ${errText.slice(0, 300)}`);
+    }
     const data = (await res.json()) as { choices?: { message?: { content?: unknown }; finish_reason?: string }[] };
     const choice = data?.choices?.[0];
     const text = cleanTranscript(messageText(choice?.message?.content));

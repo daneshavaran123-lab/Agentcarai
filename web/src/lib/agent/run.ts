@@ -282,6 +282,9 @@ export async function runTurn(
     noteAiError("llm", e);
   }
 
+  // «آقا»/«خانم» فقط وقتی که خود مشتری گفته باشد؛ مدل گاهی از روی اسم حدس می‌زند
+  const saidTitle = rows.some((r) => r.role === "user" && /(آقا|خانم)/.test(r.content)) || /(آقا|خانم)/.test(text);
+  if (!saidTitle) reply = dropGuessedTitle(reply);
   reply = (call.channel === "chat" ? cleanForChat(reply) : cleanForSpeech(reply)) || FALLBACK_REPLY;
   const llmMs = Date.now() - t0;
   timings.llm_ms = llmMs;
@@ -490,4 +493,9 @@ export async function closeStaleCalls() {
   for (const s of stale) {
     await endCall(s.id).catch((e) => console.error("closeStaleCalls", e));
   }
+}
+
+/** «خانم احمدی عزیز» ← «احمدی عزیز»: عنوانی که مشتری خودش نگفته حذف می‌شود */
+export function dropGuessedTitle(reply: string): string {
+  return reply.replace(/(^|[\s،,.!؟?«(])(?:آقای|آقا|خانم)\s+(?=[\u0600-\u06FF])/g, "$1");
 }

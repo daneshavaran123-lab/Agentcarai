@@ -25,7 +25,9 @@ function liaraPreset(): Record<string, string> | null {
   const { base, key } = conn;
   const model = d("LIARA_AI_MODEL", LIARA_DEFAULT_MODEL);
   const sttModel = d("LIARA_STT_MODEL", model);
-  const reasoning = d("LIARA_AI_REASONING", "");
+  // پیش‌فرض: فکر کم برای جواب سریع‌تر، و کمترین فکر برای شنیدن صدا؛ off = هیچ‌کدام فرستاده نشود
+  const reasoning = d("LIARA_AI_REASONING", "low");
+  const sttReasoning = d("LIARA_STT_REASONING", reasoning === "off" ? "off" : "minimal");
   return {
     LLM_PROVIDER: "openai",
     LLM_BASE_URL: base,
@@ -34,14 +36,14 @@ function liaraPreset(): Record<string, string> | null {
     LLM_TOOL_MODE: "json",
     // مدل‌های «فکرکننده» توکن فکر را هم از همین سقف کم می‌کنند؛ سقف کم یعنی پاسخ خالی
     LLM_MAX_TOKENS: "4000",
-    ...(reasoning ? { LLM_REASONING_EFFORT: reasoning } : {}),
+    ...(reasoning !== "off" ? { LLM_REASONING_EFFORT: reasoning } : {}),
     ...(sttModel !== "off"
       ? {
           STT_PROVIDER: "chat",
           STT_BASE_URL: base,
           STT_MODEL: sttModel,
           STT_API_KEY: key,
-          ...(reasoning ? { STT_REASONING_EFFORT: reasoning } : {}),
+          ...(sttReasoning !== "off" ? { STT_REASONING_EFFORT: sttReasoning } : {}),
         }
       : {}),
   };
@@ -149,4 +151,23 @@ export function messageText(content: unknown): string {
   return content
     .map((p) => (typeof p === "string" ? p : p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : ""))
     .join("");
+}
+
+// بعضی درگاه‌ها reasoning_effort را نمی‌شناسند و خطای ۴۰۰ می‌دهند؛ آن‌وقت برای همان نشانی و مدل دیگر فرستاده نمی‌شود
+const g = globalThis as unknown as { __noReasoning?: Set<string> };
+const noReasoning = (g.__noReasoning ??= new Set<string>());
+
+/** میزان فکری که باید فرستاده شود، یا خالی اگر این نشانی و مدل آن را نپذیرفته‌اند */
+export function reasoningFor(base: string, model: string, effort: string): string {
+  return effort && effort !== "off" && !noReasoning.has(`${base}|${model}`) ? effort : "";
+}
+
+/**
+ * درخواستی که reasoning_effort داشت با خطای ۴۰۰ یا ۴۲۲ رد شد: برای این نشانی و مدل خاموشش می‌کند و true برمی‌گرداند
+ * (یعنی یک بار بدون آن دوباره بفرست). متن خطای درگاه‌ها یکسان نیست، برای همین فقط به کد نگاه می‌شود.
+ */
+export function rejectedReasoning(base: string, model: string, status: number): boolean {
+  if (status !== 400 && status !== 422) return false;
+  noReasoning.add(`${base}|${model}`);
+  return true;
 }

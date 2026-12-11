@@ -5,7 +5,7 @@ import { audioFormat, cleanTranscript } from "./providers/stt";
 
 const KEYS = [
   "DITFA_API_KEY", "DITFA_STT_MODEL", "DITFA_TTS_MODEL", "LLM_MODEL", "STT_PROVIDER", "LLM_PROVIDER",
-  "LIARA_AI_URL", "LIARA_AI_KEY", "LIARA_AI_MODEL", "LIARA_STT_MODEL", "LIARA_AI_REASONING",
+  "LIARA_AI_URL", "LIARA_AI_KEY", "LIARA_AI_MODEL", "LIARA_STT_MODEL", "LIARA_AI_REASONING", "LIARA_STT_REASONING",
 ];
 function withEnv(vars: Record<string, string>, fn: () => void) {
   const old = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
@@ -50,7 +50,8 @@ test("هوش مصنوعی لیارا با نشانی و کلید: مدل زبا�
     assert.equal(envCfg("LLM_")("BASE_URL"), "https://ai.liara.ir/api/abc123/v1");
     assert.equal(envCfg("LLM_")("MODEL"), "google/gemini-3-flash-preview");
     assert.equal(envCfg("LLM_")("MAX_TOKENS"), "4000");
-    assert.equal(envCfg("LLM_")("REASONING_EFFORT"), "");
+    assert.equal(envCfg("LLM_")("REASONING_EFFORT"), "low");
+    assert.equal(envCfg("STT_")("REASONING_EFFORT"), "minimal");
     assert.equal(env("STT_PROVIDER", "none"), "chat");
     assert.equal(envCfg("STT_")("MODEL"), "google/gemini-3-flash-preview");
     assert.deepEqual(authHeaders(envCfg("STT_")), { Authorization: "Bearer lk" });
@@ -60,8 +61,24 @@ test("هوش مصنوعی لیارا با نشانی و کلید: مدل زبا�
   withEnv({ LIARA_AI_URL: "https://ai.liara.ir/api/x/v1/chat/completions", LIARA_AI_KEY: "lk", LIARA_AI_MODEL: "google/gemini-3.1-flash-lite", LIARA_AI_REASONING: "low" }, () => {
     assert.equal(envCfg("LLM_")("BASE_URL"), "https://ai.liara.ir/api/x/v1");
     assert.equal(envCfg("STT_")("MODEL"), "google/gemini-3.1-flash-lite");
-    assert.equal(envCfg("STT_")("REASONING_EFFORT"), "low");
+    assert.equal(envCfg("STT_")("REASONING_EFFORT"), "minimal");
   });
+  withEnv({ LIARA_AI_URL: "https://ai.liara.ir/api/x/v1", LIARA_AI_KEY: "lk", LIARA_AI_REASONING: "off" }, () => {
+    assert.equal(envCfg("LLM_")("REASONING_EFFORT"), "");
+    assert.equal(envCfg("STT_")("REASONING_EFFORT"), "");
+  });
+});
+
+test("عنوان حدسی حذف می‌شود؛ reasoning ردشده دیگر فرستاده نمی‌شود", async () => {
+  const { dropGuessedTitle } = await import("./agent/run");
+  assert.equal(dropGuessedTitle("خانم طباطبایی عزیز، پس ثبت کنم؟"), "طباطبایی عزیز، پس ثبت کنم؟");
+  assert.equal(dropGuessedTitle("ممنون آقای رضایی."), "ممنون رضایی.");
+  assert.equal(dropGuessedTitle("خانه‌ی شما"), "خانه‌ی شما");
+  const { reasoningFor, rejectedReasoning } = await import("./providers/http");
+  assert.equal(reasoningFor("b", "m", "low"), "low");
+  assert.equal(rejectedReasoning("b", "m", 400), true);
+  assert.equal(reasoningFor("b", "m", "low"), "");
+  assert.equal(rejectedReasoning("b", "m2", 500), false);
 });
 
 test("لیارا بدون نشانی کار نمی‌کند؛ با دیتفا: هر بخش از یک سرویس", () => {

@@ -543,6 +543,7 @@ export function CallClient({
           body.set("callId", callId);
           body.set("withAudio", String(Boolean(config?.tts) && modeRef.current === "voice"));
           if (liveRef.current) body.set("live", "true");
+          body.set("stream", "true");
           res = await fetch("/api/call/turn", { method: "POST", body });
         } else {
           res = await fetch("/api/call/turn", {
@@ -551,7 +552,7 @@ export function CallClient({
             body: JSON.stringify({ callId, text: body.text, withAudio: Boolean(config?.tts) && modeRef.current === "voice", live: liveRef.current }),
           });
         }
-        const data = (await res.json()) as {
+        type TurnData = {
           userText?: string;
           reply?: string;
           endCall?: boolean;
@@ -559,12 +560,43 @@ export function CallClient({
           live?: boolean;
           error?: string;
         };
-        if (!res.ok) {
+        let data: TurnData;
+        let ok = res.ok;
+        let shownHeard = false;
+        if ((res.headers.get("content-type") ?? "").includes("ndjson") && res.body) {
+          // پاسخ مرحله‌ای: متن شنیده‌شده زودتر می‌رسد و همان لحظه نشان داده می‌شود
+          data = {};
+          const reader = res.body.getReader();
+          const dec = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (value) buf += dec.decode(value, { stream: true });
+            let nl: number;
+            while ((nl = buf.indexOf("\n")) >= 0) {
+              const line = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!line) continue;
+              const msg = JSON.parse(line) as TurnData & { type?: string; status?: number };
+              if (msg.type === "heard" && msg.userText) {
+                add({ role: "user", text: msg.userText });
+                shownHeard = true;
+              } else if (msg.type === "done") {
+                data = msg;
+                ok = (msg.status ?? 200) < 400;
+              }
+            }
+            if (done) break;
+          }
+        } else {
+          data = (await res.json()) as TurnData;
+        }
+        if (!ok) {
           add({ role: "note", text: data.error ?? "خطا در ارتباط" });
           go("listening");
           return;
         }
-        if (body instanceof FormData && data.userText) add({ role: "user", text: data.userText });
+        if (body instanceof FormData && data.userText && !shownHeard) add({ role: "user", text: data.userText });
         if (data.reply) add({ role: "assistant", text: data.reply });
         if (data.live) await followLive(data.reply ?? "", Boolean(data.endCall));
         else await play(data.audio ?? null, Boolean(data.endCall), data.reply ?? "");

@@ -26,6 +26,7 @@ export async function POST(req: Request) {
   let audioFile: File | null = null;
   let withAudio = true;
   let live = false;
+  let stream = false;
   const type = req.headers.get("content-type") ?? "";
   if (type.includes("multipart/form-data")) {
     const form = await req.formData();
@@ -33,21 +34,53 @@ export async function POST(req: Request) {
     text = String(form.get("text") ?? "");
     withAudio = form.get("withAudio") !== "false";
     live = form.get("live") === "true";
+    stream = form.get("stream") === "true";
     const a = form.get("audio");
     if (a instanceof File && a.size > 0) audioFile = a;
   } else {
-    const body = (await req.json().catch(() => ({}))) as { callId?: string; text?: string; withAudio?: boolean; live?: boolean };
+    const body = (await req.json().catch(() => ({}))) as { callId?: string; text?: string; withAudio?: boolean; live?: boolean; stream?: boolean };
     callId = body.callId ?? "";
     text = body.text ?? "";
     withAudio = body.withAudio !== false;
     live = body.live === true;
+    stream = body.stream === true;
   }
   if (!/^[0-9a-f-]{36}$/i.test(callId)) return Response.json({ error: "callId نامعتبر" }, { status: 400 });
+  if (audioFile && audioFile.size > 5 * 1024 * 1024) return Response.json({ error: "فایل صوتی خیلی بزرگ است" }, { status: 413 });
 
+  const args = { callId, text, audioFile, withAudio, live };
+  if (!stream) {
+    const r = await handleTurn(args);
+    return Response.json(r.body, { status: r.status });
+  }
+  // stream=true: هر خط یک JSON؛ اول متن شنیده‌شده (تا مشتری زود ببیند)، آخر نتیجه‌ی کامل با type=done
+  const enc = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (o: Record<string, unknown>) => controller.enqueue(enc.encode(`${JSON.stringify(o)}\n`));
+      try {
+        const r = await handleTurn(args, (userText) => send({ type: "heard", userText }));
+        send({ type: "done", status: r.status, ...r.body });
+      } catch (e) {
+        send({ type: "done", status: 500, error: e instanceof Error ? e.message : "خطا" });
+      }
+      controller.close();
+    },
+  });
+  return new Response(body, {
+    headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" },
+  });
+}
+
+type TurnArgs = { callId: string; text: string; audioFile: File | null; withAudio: boolean; live: boolean };
+type TurnOut = { status: number; body: Record<string, unknown> };
+
+async function handleTurn(a: TurnArgs, onHeard?: (userText: string) => void): Promise<TurnOut> {
+  const { callId, audioFile, withAudio, live } = a;
+  let text = a.text;
   const timings: { stt_ms?: number; llm_ms?: number; tts_ms?: number } = {};
   const input: TurnInput = {};
   if (audioFile) {
-    if (audioFile.size > 5 * 1024 * 1024) return Response.json({ error: "فایل صوتی خیلی بزرگ است" }, { status: 413 });
     const data = Buffer.from(await audioFile.arrayBuffer());
     const mime = audioFile.type || "audio/wav";
     input.audio = { data, mime };
@@ -63,28 +96,29 @@ export async function POST(req: Request) {
     if (!text.trim()) {
       await recordUnheard(callId, NOT_HEARD, input, timings.stt_ms).catch((e) => console.error("record unheard", e));
       if (live && (await sayLive(callId, NOT_HEARD))) {
-        return Response.json({ userText: "", reply: NOT_HEARD, endCall: false, audio: null, live: true, timings });
+        return { status: 200, body: { userText: "", reply: NOT_HEARD, endCall: false, audio: null, live: true, timings } };
       }
       const { audio } = withAudio ? await speak(NOT_HEARD) : { audio: null };
-      return Response.json({ userText: "", reply: NOT_HEARD, endCall: false, audio, timings });
+      return { status: 200, body: { userText: "", reply: NOT_HEARD, endCall: false, audio, timings } };
     }
+    onHeard?.(text.trim().slice(0, 1000));
   }
   text = text.trim().slice(0, 1000);
-  if (!text) return Response.json({ error: "متن یا صدا لازم است" }, { status: 400 });
+  if (!text) return { status: 400, body: { error: "متن یا صدا لازم است" } };
 
   try {
     const { reply, endCall, userText } = await runTurn(callId, text, timings, input);
     if (live && (await sayLive(callId, reply))) {
-      return Response.json({ userText, reply, endCall, audio: null, live: true, timings });
+      return { status: 200, body: { userText, reply, endCall, audio: null, live: true, timings } };
     }
     const { audio, ms } = withAudio ? await speak(reply) : { audio: null, ms: 0 };
     if (ms) {
       timings.tts_ms = ms;
       await recordTtsTiming(callId, ms);
     }
-    return Response.json({ userText, reply, endCall, audio, timings });
+    return { status: 200, body: { userText, reply, endCall, audio, timings } };
   } catch (e) {
     console.error("turn failed", e);
-    return Response.json({ error: e instanceof Error ? e.message : "خطا" }, { status: 500 });
+    return { status: 500, body: { error: e instanceof Error ? e.message : "خطا" } };
   }
 }

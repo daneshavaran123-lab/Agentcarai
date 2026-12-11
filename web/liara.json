@@ -1,9 +1,10 @@
 {
   "platform": "next",
-  "app": "davoudi-ai",
+  "app": "davoodi-aicar",
   "port": 3000,
   "next": {
     "nodeVersion": "22",
-    "mirror": true
+    "mirror": true,
+    "modifyConfig": false
   }
 }

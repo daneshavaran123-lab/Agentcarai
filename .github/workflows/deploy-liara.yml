@@ -12,7 +12,7 @@ on:
       app:
         description: "نام برنامه در لیارا"
         required: true
-        default: davoudi-ai
+        default: davoodi-aicar
 
 permissions:
   contents: read

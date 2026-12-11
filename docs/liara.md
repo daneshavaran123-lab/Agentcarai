@@ -49,10 +49,10 @@ liara db create --name davoudi-db --network davoudi-net
 
 ## ۳. برنامه‌ی Next.js
 
-کنسول ← برنامه‌ها ← ایجاد: پلتفرم **Next.js**، شناسه مثلاً `davoudi-ai`، شبکه‌ی `davoudi-net`. یا:
+کنسول ← برنامه‌ها ← ایجاد: پلتفرم **Next.js**، شناسه مثلاً `davoodi-aicar`، شبکه‌ی `davoudi-net`. یا:
 
 ```bash
-liara app create --app davoudi-ai --platform next --network davoudi-net
+liara app create --app davoodi-aicar --platform next --network davoudi-net
 ```
 
 اگر شناسه‌ی دیگری انتخاب کردید، آن را در `web/liara.json` (کلید `app`) هم عوض کنید.
@@ -60,7 +60,7 @@ liara app create --app davoudi-ai --platform next --network davoudi-net
 ### متغیرهای محیطی
 
 ```bash
-liara env set --app davoudi-ai \
+liara env set --app davoodi-aicar \
   "DATABASE_URL=postgresql://root:<رمز>@<شناسه‌ی پایگاه داده>:5432/postgres" \
   "ADMIN_PASSWORD=<رمز ورود پنل>" \
   "SESSION_SECRET=<رشته‌ی تصادفی>" \
@@ -100,17 +100,17 @@ liara deploy
 
 اگر کامپیوتر در دسترس نیست، همین کار را گیت‌هاب انجام می‌دهد. همه‌ی مراحل با مرورگر گوشی هم شدنی است. گردش‌کار `.github/workflows/deploy-liara.yml` فقط با دکمه اجرا می‌شود، نه با هر تغییر کد. اول آزمون‌ها را اجرا می‌کند و فقط اگر قبول شدند مستقر می‌کند.
 
-1. مراحل ۱ تا ۳ بالا را در کنسول لیارا انجام دهید: شبکه، پایگاه داده، ساخت برنامه‌ی `davoudi-ai` و متغیرهای محیطی.
+1. مراحل ۱ تا ۳ بالا را در کنسول لیارا انجام دهید: شبکه، پایگاه داده، ساخت برنامه‌ی `davoodi-aicar` و متغیرهای محیطی.
 2. کنسول لیارا ← **API** ← یک کلید تازه بسازید. کلیدی که جایی (مثلاً در یک گفت‌وگو) فرستاده‌اید را باطل کنید.
 3. مخزن در گیت‌هاب ← **Settings** ← **Secrets and variables** ← **Actions** ← **New repository secret**: نام `LIARA_API_TOKEN` و مقدار همان کلید. این مقدار رمز می‌شود و در لاگ‌ها نشان داده نمی‌شود.
-4. مخزن ← **Actions** ← **Deploy to Liara** ← **Run workflow**. نام برنامه پیش‌فرض `davoudi-ai` است.
+4. مخزن ← **Actions** ← **Deploy to Liara** ← **Run workflow**. نام برنامه پیش‌فرض `davoodi-aicar` است.
 5. پیشرفت کار در همان صفحه دیده می‌شود. لاگ برنامه در کنسول لیارا است.
 
 > مخزن عمومی است: کلیدها فقط در Secrets گیت‌هاب یا متغیرهای محیطی لیارا، هرگز در فایل‌های مخزن. اجرای گردش‌کار فقط برای کسانی است که دسترسی نوشتن به مخزن دارند.
 
 ## ۴. دامنه و HTTPS
 
-کنسول ← برنامه‌ی `davoudi-ai` ← **دامنه‌ها** ← افزودن `ai.davoudi.ir`. رکوردی را که لیارا نشان می‌دهد در DNS دامنه ثبت کنید و گواهی SSL رایگان را فعال کنید.
+کنسول ← برنامه‌ی `davoodi-aicar` ← **دامنه‌ها** ← افزودن `ai.davoudi.ir`. رکوردی را که لیارا نشان می‌دهد در DNS دامنه ثبت کنید و گواهی SSL رایگان را فعال کنید.
 
 **میکروفون فقط روی HTTPS کار می‌کند**؛ تا SSL فعال نشده، تماس صوتی نمی‌شود (تماس متنی کار می‌کند).
 
@@ -158,14 +158,15 @@ n8n به پایگاه داده وصل نمی‌شود؛ همه‌چیز را ا�
 ## به‌روزرسانی و نگهداری
 
 - نسخه‌ی جدید: دوباره `cd web && liara deploy`؛ تغییرات پایگاه داده خودکار اعمال می‌شود (`[db] migration ... applied` در لاگ)
-- لاگ‌ها: `liara logs --app davoudi-ai` (یا کنسول ← لاگ‌ها)
+- لاگ‌ها: `liara logs --app davoodi-aicar` (یا کنسول ← لاگ‌ها)
 - پشتیبان پایگاه داده: کنسول ← پایگاه داده ← پشتیبان‌گیری
 
 ## اشکال‌یابی
 
 | مشکل | راه‌حل |
 |---|---|
-| خطای ساخت «Could not modify config file» | خروجی `standalone` در `next.config.ts` تنظیم شده؛ اگر باز هم خطا داد در `liara.json` کلید `"modifyConfig": false` را زیر `next` اضافه کنید |
+| خطای ساخت «Could not modify config file» یا «Module not found» در `@eshaz/web-worker` | لیارا نباید `next.config` را بازنویسی کند (وگرنه تنظیم‌های برنامه، از جمله بسته‌های بیرونی و سرآیندهای امنیتی، از بین می‌روند). `"modifyConfig": false` زیر `next` در `liara.json` هست و خروجی `standalone` در `next.config.ts` تنظیم شده |
+| «Could not find the app» در استقرار از گیت‌هاب | نام برنامه را همان‌طور که در نشانی `نام.liara.run` آمده بدهید، نه نام تیم. برنامه‌های داخل تیم خودکار پیدا می‌شوند |
 | نصب بسته‌ها کند است یا خطا می‌دهد | `"mirror": true` در `liara.json` هست؛ دوباره `liara deploy` کنید |
 | `ECONNREFUSED` یا `ENOTFOUND` در لاگ برای پایگاه داده | برنامه و پایگاه داده باید در یک شبکه باشند و `DATABASE_URL` آدرس **شبکه‌ی خصوصی** باشد |
 | دکمه‌ی تماس صدا نمی‌گیرد | سایت باید HTTPS باشد و مرورگر اجازه‌ی میکروفون داشته باشد |

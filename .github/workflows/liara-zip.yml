@@ -45,9 +45,9 @@ jobs:
 
       # فقط فایل‌های گیت (بدون node_modules، .next، .env و داده‌ی واقعی)، با package.json در ریشه‌ی zip
       - name: Make the zip
+        working-directory: .
         run: |
-          git archive --format=zip -o ../davoodi-aicar.zip HEAD:web
-          cd ..
+          git archive --format=zip -o davoodi-aicar.zip HEAD:web
           unzip -l davoodi-aicar.zip | grep -qE ' package.json$'
           unzip -l davoodi-aicar.zip | grep -qE ' liara.json$'
           if unzip -l davoodi-aicar.zip | grep -qE '(^|/)\.env|node_modules/|\.xlsx$'; then

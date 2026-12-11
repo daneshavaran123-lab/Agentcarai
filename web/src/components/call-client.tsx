@@ -200,6 +200,8 @@ export function CallClient({
   const embed = variant === "embed";
   const [config, setConfig] = useState<Config | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
+  /** سرور در دسترس نیست (مثلاً پایگاه داده وصل نیست): دکمه‌ها خاموش و پیام روشن برای مشتری */
+  const [down, setDown] = useState(false);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [level, setLevel] = useState(0);
   const [text, setText] = useState("");
@@ -245,9 +247,15 @@ export function CallClient({
 
   useEffect(() => {
     fetch("/api/call/config")
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error(`config ${r.status}`);
+        return r.json() as Promise<Config>;
+      })
       .then(setConfig)
-      .catch(() => setConfig({ shopName: "نمایشگاه", stt: false, tts: false, demo: false }));
+      .catch(() => {
+        setDown(true);
+        setConfig({ shopName: "نمایشگاه", stt: false, tts: false, demo: false });
+      });
   }, []);
 
   useEffect(() => {
@@ -793,7 +801,15 @@ export function CallClient({
             </span>
           </div>
         )}
-        <p className="text-sm text-gray-600" aria-live="polite">{config ? phaseText : "…"}</p>
+        <p className="text-sm text-gray-600" aria-live="polite">{down ? "" : config ? phaseText : "…"}</p>
+        {down && !inCall && (
+          <div role="alert" data-testid="service-down" className="max-w-xs text-center text-sm leading-7 text-amber-800">
+            گفت‌وگو همین الان در دسترس نیست. چند دقیقه‌ی دیگر دوباره امتحان کنید.
+            <button type="button" className="btn-ghost mt-2 block w-full" onClick={() => window.location.reload()}>
+              دوباره امتحان کنید
+            </button>
+          </div>
+        )}
         {inCall ? (
           <button onClick={finishCall} className="btn rounded-full bg-red-600 px-8 py-2.5 text-white hover:bg-red-700">
             {chat ? "پایان گفت‌وگو" : "پایان تماس"}
@@ -803,7 +819,7 @@ export function CallClient({
             {voiceAvailable && (
               <button
                 onClick={() => void startCall("voice")}
-                disabled={!config}
+                disabled={!config || down}
                 className={`btn rounded-full px-6 py-2.5 text-base shadow ${
                   chatFirst ? "bg-white text-emerald-700 ring-1 ring-emerald-600 hover:bg-emerald-50" : "bg-emerald-600 text-white hover:bg-emerald-700"
                 }`}
@@ -813,7 +829,7 @@ export function CallClient({
             )}
             <button
               onClick={() => void startCall("chat")}
-              disabled={!config}
+              disabled={!config || down}
               className={`btn rounded-full px-6 py-2.5 text-base shadow ${
                 chatFirst ? "bg-emerald-600 text-white hover:bg-emerald-700" : "bg-white text-emerald-700 ring-1 ring-emerald-600 hover:bg-emerald-50"
               }`}

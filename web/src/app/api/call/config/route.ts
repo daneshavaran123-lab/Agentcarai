@@ -7,7 +7,14 @@ export const dynamic = "force-dynamic";
 
 /** وضعیت سرویس‌ها برای صفحه‌ی تماس (بدون اطلاعات محرمانه) */
 export async function GET() {
-  const [v, shop, avatar] = await Promise.all([aiStatus(), getShop(), getAvatar()]);
+  let v, shop, avatar;
+  try {
+    [v, shop, avatar] = await Promise.all([aiStatus(), getShop(), getAvatar()]);
+  } catch (e) {
+    // معمولاً یعنی پایگاه داده وصل نیست؛ علت در /admin/status
+    console.error("call config failed", e instanceof Error ? e.message : e);
+    return Response.json({ error: "unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
   return Response.json({
     shopName: shop.name,
     stt: Boolean(v.stt),

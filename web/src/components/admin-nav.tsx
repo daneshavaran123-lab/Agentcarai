@@ -22,6 +22,7 @@ const ITEMS = [
   { href: "/admin/channels", label: "کانال‌ها (سایت، اینستا، اپ)" },
   { href: "/admin/sms", label: "پیامک‌ها" },
   { href: "/admin/settings", label: "تنظیمات" },
+  { href: "/admin/status", label: "وضعیت سرور" },
 ];
 
 export function AdminNav() {

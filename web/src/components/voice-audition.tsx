@@ -8,13 +8,15 @@ type RowState = { status: "idle" | "loading" | "ok" | "error"; ms?: number; erro
 
 const fa = (n: number) => n.toLocaleString("fa-IR");
 
-export function VoiceAudition({ ready, initial }: { ready: boolean; initial: Choice }) {
+export function VoiceAudition({ ready, initial, lastError }: { ready: boolean; initial: Choice; lastError?: string | null }) {
   const [text, setText] = useState(VOICE_SAMPLE_TEXT);
   const [voices, setVoices] = useState<Record<string, string>>(() => Object.fromEntries(VOICE_CANDIDATES.map((c) => [c.model, c.voice])));
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [chosen, setChosen] = useState<Choice>(initial);
   const [custom, setCustom] = useState({ model: "", voice: "" });
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [saving, setSaving] = useState<string | null>(null);
+  const [showLastError, setShowLastError] = useState(Boolean(lastError));
   const player = useRef<HTMLAudioElement | null>(null);
 
   async function play(model: string, voice: string) {
@@ -39,13 +41,19 @@ export function VoiceAudition({ ready, initial }: { ready: boolean; initial: Cho
 
   async function choose(next: Choice) {
     setMsg(null);
+    setSaving(next?.model ?? "off");
     const res = await fetch("/api/admin/voices", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(next ?? { off: true }),
-    });
-    const data = await res.json();
-    if (!res.ok) return setMsg({ ok: false, text: data.error ?? "ذخیره نشد" });
+    }).finally(() => setSaving(null));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const error = data.error ?? "ذخیره نشد";
+      if (next) setRows((r) => ({ ...r, [next.model]: { status: "error", error } }));
+      return setMsg({ ok: false, text: error });
+    }
+    setShowLastError(false);
     setChosen(data.tts === "liara" ? data.liaraTts : null);
     setMsg({ ok: true, text: next ? "ذخیره شد؛ از همین حالا دستیار با این صدا جواب می‌دهد." : "صدا خاموش شد؛ جواب‌ها نوشته نشان داده می‌شوند." });
   }
@@ -59,7 +67,7 @@ export function VoiceAudition({ ready, initial }: { ready: boolean; initial: Cho
     );
   }
 
-  const row = (model: string, label: string, costK: number | null) => {
+  const row = (model: string, label: string, costK: number | null, note?: string) => {
     const st = rows[model] ?? { status: "idle" };
     const voice = voices[model] ?? "";
     const isChosen = chosen?.model === model && (chosen.voice || "") === voice;
@@ -71,6 +79,7 @@ export function VoiceAudition({ ready, initial }: { ready: boolean; initial: Cho
           </div>
           <div className="ltr text-right text-xs text-gray-500">{model}</div>
           {costK !== null && <div className="text-xs text-gray-500">حدود {fa(costK)} هزار تومان برای هر گفت‌وگو (تخمینی)</div>}
+          {note && <div className="text-xs text-blue-700">{note}</div>}
           {st.status === "error" && <div className="text-xs text-red-600">{st.error}</div>}
           {st.status === "ok" && st.ms !== undefined && <div className="text-xs text-gray-500">ساخت صدا: {fa(Math.round(st.ms / 100) / 10)} ثانیه</div>}
         </div>
@@ -83,8 +92,8 @@ export function VoiceAudition({ ready, initial }: { ready: boolean; initial: Cho
         <button type="button" className="btn-ghost text-sm" disabled={st.status === "loading"} onClick={() => void play(model, voice)}>
           {st.status === "loading" ? "در حال ساخت…" : "▶ پخش"}
         </button>
-        <button type="button" className="btn-primary text-sm" disabled={isChosen} onClick={() => void choose({ model, voice })}>
-          همین را بگذار
+        <button type="button" className="btn-primary text-sm" disabled={isChosen || saving !== null} onClick={() => void choose({ model, voice })}>
+          {saving === model ? "در حال امتحان…" : "همین را بگذار"}
         </button>
       </li>
     );
@@ -92,6 +101,13 @@ export function VoiceAudition({ ready, initial }: { ready: boolean; initial: Cho
 
   return (
     <div className="space-y-4">
+      {showLastError && lastError && (
+        <div className="card border-red-200 bg-red-50 text-sm leading-7 text-red-800">
+          صدای فعلی در تماس‌ها کار نکرد و دستیار بی‌صدا جواب داد. خطا: <span className="ltr inline-block">{lastError}</span>
+          <br />
+          یک صدای دیگر را «پخش» کنید و اگر فارسی را خوب خواند، «همین را بگذار» را بزنید.
+        </div>
+      )}
       <div className="card space-y-2 text-sm">
         <label className="block space-y-1">
           <span className="font-medium">جمله‌ی نمونه</span>
@@ -99,11 +115,11 @@ export function VoiceAudition({ ready, initial }: { ready: boolean; initial: Cho
         </label>
         <p className="text-xs leading-6 text-gray-500">
           روی «پخش» هر مدل بزنید و گوش کنید کدام فارسی را درست و طبیعی می‌خواند. هر بار پخش چند تومان هزینه دارد. اگر خطا داد، آن مدل را کنار بگذارید یا در
-          خانه‌ی «صدا» نام صدای دیگری بنویسید.
+          خانه‌ی «صدا» نام صدای دیگری بنویسید. «همین را بگذار» هم اول یک جمله‌ی کوتاه را امتحان می‌کند و صدایی را که کار نکند ذخیره نمی‌کند.
         </p>
       </div>
       <ul className="card">
-        {VOICE_CANDIDATES.map((c) => row(c.model, c.label, c.costK))}
+        {VOICE_CANDIDATES.map((c) => row(c.model, c.label, c.costK, c.note))}
         {custom.model.trim() && row(custom.model.trim(), "مدل دیگر", null)}
       </ul>
       <div className="card flex flex-wrap items-end gap-2 text-sm">
@@ -113,7 +129,7 @@ export function VoiceAudition({ ready, initial }: { ready: boolean; initial: Cho
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className="btn-ghost text-sm" disabled={!chosen} onClick={() => void choose(null)}>
+        <button type="button" className="btn-ghost text-sm" disabled={!chosen || saving !== null} onClick={() => void choose(null)}>
           خاموش کردن صدا
         </button>
         {msg && <span className={`text-sm ${msg.ok ? "text-green-700" : "text-red-600"}`}>{msg.text}</span>}

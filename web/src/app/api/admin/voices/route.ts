@@ -2,6 +2,7 @@ import { adminOr401 } from "@/lib/auth";
 import { liaraTts, setLiaraVoice } from "@/lib/ai-services";
 import { liaraConnection } from "@/lib/providers/http";
 import { textForSpeech } from "@/lib/speech-text";
+import { VOICE_CHECK_TEXT } from "@/lib/voice-candidates";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ export async function POST(req: Request) {
   const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const model = clean(b.model, 100);
   if (!MODEL.test(model)) return Response.json({ error: "شناسه‌ی مدل نامعتبر است (مثل google/gemini-2.5-flash-tts)" }, { status: 400 });
-  const text = clean(b.text, 400) || "سلام، در خدمتم.";
+  const text = clean(b.text, 400) || VOICE_CHECK_TEXT;
   const tts = liaraTts(model, clean(b.voice, 60));
   if (!tts) return Response.json({ error: "تنظیم نشده" }, { status: 400 });
   const t0 = Date.now();
@@ -40,6 +41,15 @@ export async function PUT(req: Request) {
   const model = clean(b.model, 100);
   if (!MODEL.test(model)) return Response.json({ error: "شناسه‌ی مدل نامعتبر است" }, { status: 400 });
   if (!liaraConnection()) return Response.json({ error: "اول LIARA_AI_URL و LIARA_AI_KEY را در لیارا بگذارید" }, { status: 400 });
-  const s = await setLiaraVoice({ model, voice: clean(b.voice, 60) });
+  const voice = clean(b.voice, 60);
+  // صدایی که کار نمی‌کند ذخیره نمی‌شود: یک جمله‌ی کوتاه امتحان می‌شود
+  try {
+    const r = await liaraTts(model, voice)?.synthesize(textForSpeech(VOICE_CHECK_TEXT));
+    if (!r?.audio.length) throw new Error("صدایی برنگشت");
+  } catch (e) {
+    const why = e instanceof Error ? e.message : "خطا";
+    return Response.json({ error: `این صدا کار نکرد و ذخیره نشد: ${why}` }, { status: 502 });
+  }
+  const s = await setLiaraVoice({ model, voice });
   return Response.json({ tts: s.tts, liaraTts: s.liaraTts ?? null });
 }

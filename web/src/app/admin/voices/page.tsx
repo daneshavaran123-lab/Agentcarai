@@ -2,6 +2,7 @@ import { PageHeader } from "@/components/ui";
 import { VoiceAudition } from "@/components/voice-audition";
 import { lastAiErrors } from "@/lib/ai-errors";
 import { getAiSettings } from "@/lib/ai-services";
+import { explainVoiceError } from "@/lib/voice-candidates";
 import { requireAdmin } from "@/lib/auth";
 import { liaraConnection } from "@/lib/providers/http";
 
@@ -12,7 +13,8 @@ export default async function VoicesPage() {
   const s = await getAiSettings();
   const chosen = s.tts === "liara" && s.liaraTts ? s.liaraTts : null;
   // خطای صدای تماس‌ها، اگر بعد از آخرین راه‌اندازی سرور پیش آمده باشد
-  const ttsError = chosen ? (lastAiErrors().tts?.message ?? null) : null;
+  const last = chosen ? lastAiErrors().tts?.message : undefined;
+  const ttsError = last ? explainVoiceError(last) : null;
   return (
     <div className="max-w-3xl">
       <PageHeader

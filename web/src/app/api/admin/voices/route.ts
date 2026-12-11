@@ -2,7 +2,7 @@ import { adminOr401 } from "@/lib/auth";
 import { liaraTts, setLiaraVoice } from "@/lib/ai-services";
 import { liaraConnection } from "@/lib/providers/http";
 import { textForSpeech } from "@/lib/speech-text";
-import { VOICE_CHECK_TEXT } from "@/lib/voice-candidates";
+import { explainVoiceError, VOICE_CHECK_TEXT } from "@/lib/voice-candidates";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +25,7 @@ export async function POST(req: Request) {
     const r = await tts.synthesize(textForSpeech(text));
     return Response.json({ audio: { mime: r.mime, base64: r.audio.toString("base64") }, ms: Date.now() - t0 });
   } catch (e) {
-    return Response.json({ error: e instanceof Error ? e.message : "خطا", ms: Date.now() - t0 }, { status: 502 });
+    return Response.json({ error: explainVoiceError(e instanceof Error ? e.message : "خطا"), ms: Date.now() - t0 }, { status: 502 });
   }
 }
 
@@ -48,7 +48,7 @@ export async function PUT(req: Request) {
     if (!r?.audio.length) throw new Error("صدایی برنگشت");
   } catch (e) {
     const why = e instanceof Error ? e.message : "خطا";
-    return Response.json({ error: `این صدا کار نکرد و ذخیره نشد: ${why}` }, { status: 502 });
+    return Response.json({ error: `این صدا کار نکرد و ذخیره نشد: ${explainVoiceError(why)}` }, { status: 502 });
   }
   const s = await setLiaraVoice({ model, voice });
   return Response.json({ tts: s.tts, liaraTts: s.liaraTts ?? null });

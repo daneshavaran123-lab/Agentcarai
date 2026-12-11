@@ -53,8 +53,12 @@ const BASE64_PATHS = ["audio", "data", "audio_base64", "audioContent", "b64_json
  * پاسخ یک سرویس صدا را به فایل قابل پخش تبدیل می‌کند: خود فایل صوتی، JSON با base64،
  * یا PCM خام (content-type مثل audio/pcm;rate=24000 یا audio/L16).
  */
-export function audioFromResponse(buf: Buffer, contentType: string): TtsResult {
+export function audioFromResponse(buf: Buffer, contentType: string, requested = ""): TtsResult {
   const ct = contentType.toLowerCase();
+  // PCM خام سرآیند ندارد و حدس زدنش از چند بایت اول قابل اعتماد نیست (سکوت 0xffff شبیه mp3 است)
+  if (requested === "pcm" && !ct.includes("json") && buf.subarray(0, 4).toString("latin1") !== "RIFF") {
+    return { audio: pcmToWav(buf, rateOf(ct)), mime: "audio/wav" };
+  }
   if (ct.includes("json") || (buf[0] === 0x7b && !sniffMime(buf, "").length)) {
     let data: unknown;
     try {
@@ -129,14 +133,36 @@ class HttpTts implements TtsProvider {
 }
 
 /** بدنه‌ی /audio/speech ؛ VOICE=- یعنی صدا فرستاده نشود و سرویس صدای پیش‌فرض خودش را بگذارد */
-export function openAiSpeechBody(env: Cfg, text: string): Record<string, unknown> {
+export function openAiSpeechBody(env: Cfg, text: string, format = "mp3"): Record<string, unknown> {
   const voice = env("VOICE", "alloy");
   return {
     model: env("MODEL", "tts-1"),
     ...(voice !== "-" ? { voice } : {}),
     input: text,
-    response_format: "mp3",
+    response_format: format,
   };
+}
+
+// قالب‌هایی که مرورگر پخش می‌کند، به ترتیب کوچکی فایل
+const FORMATS = ["mp3", "opus", "aac", "wav", "pcm", "flac"];
+
+/**
+ * سرویس قالب صدا را نپذیرفت («response_format "mp3" is not supported … Supported: pcm, wav.»):
+ * قالب بعدی را که خودش گفته برمی‌گرداند، یا null اگر خطا ربطی به قالب نداشت.
+ */
+export function supportedFormat(errText: string, current: string): string | null {
+  if (!/response_format|audio format|output format/i.test(errText)) return null;
+  const listed = errText.match(/supported[^:]*:\s*([a-z0-9 ,|/_-]+)/i)?.[1].toLowerCase().split(/[\s,|/]+/) ?? [];
+  const pick = FORMATS.find((f) => f !== current && listed.includes(f));
+  return pick ?? (current !== "wav" && !listed.length ? "wav" : null);
+}
+
+const g = globalThis as { __ttsFormat?: Map<string, string> };
+const rememberedFormats = () => (g.__ttsFormat ??= new Map());
+
+/** قالب اول: تنظیم FORMAT، یا قالبی که این مدل قبلاً پذیرفته، یا wav برای Gemini که mp3 نمی‌دهد */
+function firstFormat(env: Cfg, key: string, model: string): string {
+  return env("FORMAT") || rememberedFormats().get(key) || (/gemini/i.test(model) ? "wav" : "mp3");
 }
 
 class OpenAITts implements TtsProvider {
@@ -149,14 +175,24 @@ class OpenAITts implements TtsProvider {
     const env = this.cfg;
     const base = env("BASE_URL").replace(/\/+$/, "");
     if (!base) throw new Error("نشانی سرویس (BASE_URL) تنظیم نشده است");
-    const res = await fetch(`${base}/audio/speech`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders(env) },
-      body: JSON.stringify(openAiSpeechBody(env, text)),
-      signal: AbortSignal.timeout(Number(env("TIMEOUT_MS", "20000")) || 20000),
-    });
-    if (!res.ok) throw new Error(`TTS HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
-    return audioFromResponse(Buffer.from(await res.arrayBuffer()), res.headers.get("content-type") ?? "");
+    const model = env("MODEL", "tts-1");
+    const key = `${base}|${model}`;
+    let format = firstFormat(env, key, model);
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(`${base}/audio/speech`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders(env) },
+        body: JSON.stringify(openAiSpeechBody(env, text, format)),
+        signal: AbortSignal.timeout(Number(env("TIMEOUT_MS", "20000")) || 20000),
+      });
+      if (res.ok) return audioFromResponse(Buffer.from(await res.arrayBuffer()), res.headers.get("content-type") ?? "", format);
+      const errText = (await res.text()).slice(0, 300);
+      // اگر قالب را نپذیرفت، یک بار با قالبی که خودش گفته دوباره می‌فرستد و آن را به خاطر می‌سپارد
+      const next = attempt < 2 && res.status >= 400 && res.status < 500 ? supportedFormat(errText, format) : null;
+      if (!next) throw new Error(`TTS HTTP ${res.status}: ${errText}`);
+      format = next;
+      rememberedFormats().set(key, next);
+    }
   }
 }
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { audioFromResponse, openAiSpeechBody, pcmToWav } from "./providers/tts";
+import { audioFromResponse, openAiSpeechBody, pcmToWav, supportedFormat } from "./providers/tts";
 import type { Cfg } from "./providers/http";
 
 const mp3 = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(200, 1)]);
@@ -26,4 +26,20 @@ test("بدنه‌ی /audio/speech: صدای «-» فرستاده نمی‌شود
   assert.deepEqual(openAiSpeechBody(cfg({ MODEL: "m", VOICE: "-" }), "سلام"), { model: "m", input: "سلام", response_format: "mp3" });
   assert.equal(openAiSpeechBody(cfg({}), "x").voice, "alloy");
   assert.equal(openAiSpeechBody(cfg({ VOICE: "Kore" }), "x").voice, "Kore");
+});
+
+test("قالب صدا: اگر mp3 را نپذیرفت، قالبی که خودش گفته فرستاده می‌شود", async () => {
+  const err = `{"error":{"message":"response_format \\"mp3\\" is not supported by this provider. Supported: pcm, wav.","code":400}}`;
+  assert.equal(supportedFormat(err, "mp3"), "wav");
+  assert.equal(supportedFormat(err, "wav"), "pcm");
+  assert.equal(supportedFormat(`{"error":"Your current plan does not support this model."}`, "mp3"), null);
+  assert.equal(openAiSpeechBody((n, f = "") => (n === "MODEL" ? "m" : f), "x", "wav").response_format, "wav");
+  // PCM خام که با 0xff شروع می‌شود mp3 حساب نمی‌شود
+  const pcm = Buffer.from([0xff, 0xff, 0xfe, 0xff, 0, 0, 1, 0]);
+  const r = audioFromResponse(pcm, "application/octet-stream", "pcm");
+  assert.equal(r.mime, "audio/wav");
+  assert.equal(r.audio.length, 44 + pcm.length);
+  const { explainVoiceError } = await import("./voice-candidates");
+  assert.match(explainVoiceError(`TTS HTTP 400: {"message":"Your current plan does not support this model. Please upgrade your plan."}`), /^پلن فعلی/);
+  assert.equal(explainVoiceError("x"), "x");
 });

@@ -1,0 +1,33 @@
+# بررسی سایت از بیرون (همان چیزی که یک بازدیدکننده می‌بیند): فقط نشانی‌های عمومی، بدون رمز
+name: Check the site
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "نشانی سایت"
+        required: true
+        default: https://davoodi-aicar.liara.run
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Public pages and APIs
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          check() {
+            code=$(curl -s -m 30 -o body.txt -w "%{http_code} %{time_total}s" "$URL$1" || echo "no-answer")
+            echo "$1 → $code"
+            case "$1" in /api/*) head -c 400 body.txt; echo;; esac
+          }
+          check /
+          check /call
+          check /login
+          check /api/call/config
+          check /api/health

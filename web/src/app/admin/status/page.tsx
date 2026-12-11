@@ -1,6 +1,7 @@
 import { aiStatus, canStoreKeys } from "@/lib/ai-services";
 import { DB_HELP, checkDb } from "@/lib/health";
 import { presetInfo } from "@/lib/providers/http";
+import { diagnoseAi, type Diagnosis } from "@/lib/ai-diagnose";
 
 export const dynamic = "force-dynamic";
 
@@ -18,10 +19,51 @@ function Row({ ok, title, detail }: { ok: boolean | "warn"; title: string; detai
 }
 
 /** وضعیت سرور: پایگاه داده، متغیرهای لازم و سرویس‌ها؛ حتی وقتی پایگاه داده وصل نیست باز می‌شود */
-export default async function StatusPage() {
+const sec = (ms: number) => `${(Math.round(ms / 100) / 10).toLocaleString("fa-IR")} ثانیه`;
+
+/** نتیجه‌ی «آزمایش اتصال»: یک درخواست واقعی به هر سرویس */
+function DiagnosisList({ d }: { d: Diagnosis }) {
+  return (
+    <ul className="card">
+      {d.llm ? (
+        <Row ok={d.llm.ok} title={`مدل زبانی (${d.llm.model || d.llm.name}) — ${sec(d.llm.ms)}`} detail={<span className="break-words">{d.llm.detail}</span>} />
+      ) : (
+        <Row ok="warn" title="مدل زبانی: حالت نمایشی؛ چیزی برای آزمایش نیست" />
+      )}
+      {d.stt ? (
+        <Row ok={d.stt.ok} title={`گفتار به متن (${d.stt.name}) — ${sec(d.stt.ms)}`} detail={<span className="break-words">{d.stt.detail}</span>} />
+      ) : (
+        <Row ok="warn" title="گفتار به متن: ندارد" />
+      )}
+      {d.tts && <Row ok={d.tts.ok} title={`صدا (${d.tts.name}) — ${sec(d.tts.ms)}`} detail={<span className="break-words">{d.tts.detail}</span>} />}
+      {d.models && (
+        <Row
+          ok={d.models.ok && !d.models.missing.length ? true : d.models.ok ? false : "warn"}
+          title={`فهرست مدل‌های سرویس لیارا: ${d.models.detail}`}
+          detail={
+            d.models.missing.length ? (
+              <>
+                این مدل در فهرست سرویس شما نیست: <span className="ltr">{d.models.missing.join("، ")}</span>
+                {d.models.sample.length > 0 && (
+                  <div className="ltr mt-1 text-xs text-gray-500">{d.models.sample.join(" · ")}</div>
+                )}
+              </>
+            ) : !d.models.ok ? (
+              <span className="break-words">نشد فهرست را گرفت (شاید سرویس این مسیر را ندارد): {d.models.detail}</span>
+            ) : undefined
+          }
+        />
+      )}
+    </ul>
+  );
+}
+
+export default async function StatusPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const testNow = (await searchParams).test === "1";
   const db = await checkDb();
   const help = DB_HELP[db.state];
   const ai = db.state === "ok" ? await aiStatus().catch(() => null) : null;
+  const diag = testNow && db.state === "ok" ? await diagnoseAi().catch(() => null) : null;
   const env = (k: string) => Boolean(process.env[k]?.trim());
   const preset = presetInfo();
   // سرویس آماده فقط وقتی اثر دارد که در پنل «تنظیمات سرور» انتخاب شده باشد
@@ -101,6 +143,18 @@ export default async function StatusPage() {
           </>
         )}
       </ul>
+      {db.state === "ok" && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="font-bold">آزمایش اتصال به هوش مصنوعی</h2>
+            <a className="btn-primary text-sm" href="/admin/status?test=1">
+              {testNow ? "دوباره آزمایش کن" : "آزمایش اتصال"}
+            </a>
+          </div>
+          {!testNow && <p className="text-xs text-gray-500">یک «سلام» واقعی به مدل و نیم ثانیه سکوت به گفتار به متن می‌فرستد و متن خطا را، اگر بود، نشان می‌دهد. چند تومان هزینه دارد.</p>}
+          {testNow && (diag ? <DiagnosisList d={diag} /> : <p className="text-sm text-red-600">آزمایش انجام نشد.</p>)}
+        </div>
+      )}
       <p className="text-xs text-gray-500">
         بررسی از بیرون: <span className="ltr">/api/health</span> (فقط ok و نوع مشکل پایگاه داده را نشان می‌دهد).
       </p>

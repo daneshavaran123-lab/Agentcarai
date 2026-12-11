@@ -11,11 +11,18 @@ export const LIARA_DEFAULT_MODEL = "google/gemini-3-flash-preview";
  * اختیاری: LIARA_AI_MODEL ، LIARA_STT_MODEL (off = بدون گفتار؛ آن‌وقت اگر DITFA_API_KEY باشد ویسپر دیتفا)
  * و LIARA_AI_REASONING (مثلاً low برای پاسخ سریع‌تر، اگر سرویس پشتیبانی کند).
  */
-function liaraPreset(): Record<string, string> | null {
+/** نشانی پایه و کلید هوش مصنوعی لیارا (فقط سمت سرور) */
+export function liaraConnection(): { base: string; key: string } | null {
   const key = process.env.LIARA_AI_KEY?.trim();
   const url = process.env.LIARA_AI_URL?.trim();
   if (!key || !url) return null;
-  const base = url.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+  return { base: url.replace(/\/+$/, "").replace(/\/(chat\/completions|audio\/speech)$/, ""), key };
+}
+
+function liaraPreset(): Record<string, string> | null {
+  const conn = liaraConnection();
+  if (!conn) return null;
+  const { base, key } = conn;
   const model = d("LIARA_AI_MODEL", LIARA_DEFAULT_MODEL);
   const sttModel = d("LIARA_STT_MODEL", model);
   const reasoning = d("LIARA_AI_REASONING", "");

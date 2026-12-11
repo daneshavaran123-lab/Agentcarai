@@ -17,11 +17,73 @@ export interface TtsProvider {
   synthesize(text: string): Promise<TtsResult>;
 }
 
-function sniffMime(buf: Buffer, fallback = "audio/mpeg"): string {
-  if (buf.subarray(0, 4).toString("ascii") === "RIFF") return "audio/wav";
-  if (buf.subarray(0, 4).toString("ascii") === "OggS") return "audio/ogg";
-  if (buf.subarray(0, 3).toString("ascii") === "ID3" || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) return "audio/mpeg";
+/** نوع فایل صوتی از روی چند بایت اول */
+export function sniffMime(buf: Buffer, fallback = "audio/mpeg"): string {
+  const head = buf.subarray(0, 12).toString("latin1");
+  if (head.startsWith("RIFF")) return "audio/wav";
+  if (head.startsWith("OggS")) return "audio/ogg";
+  if (head.startsWith("fLaC")) return "audio/flac";
+  if (head.slice(4, 8) === "ftyp") return "audio/mp4";
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return "audio/webm";
+  if (head.startsWith("ID3") || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) return "audio/mpeg";
   return fallback;
+}
+
+/** PCM خام ۱۶ بیتی (مثل خروجی Gemini) را به WAV تبدیل می‌کند تا مرورگر پخشش کند */
+export function pcmToWav(pcm: Buffer, rate = 24000, channels = 1): Buffer {
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0, "latin1");
+  h.writeUInt32LE(36 + pcm.length, 4);
+  h.write("WAVEfmt ", 8, "latin1");
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(channels, 22);
+  h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * channels * 2, 28);
+  h.writeUInt16LE(channels * 2, 32);
+  h.writeUInt16LE(16, 34);
+  h.write("data", 36, "latin1");
+  h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+
+const BASE64_PATHS = ["audio", "data", "audio_base64", "audioContent", "b64_json", "audio.data", "data.0.b64_json", "data.audio", "choices.0.message.audio.data"];
+
+/**
+ * پاسخ یک سرویس صدا را به فایل قابل پخش تبدیل می‌کند: خود فایل صوتی، JSON با base64،
+ * یا PCM خام (content-type مثل audio/pcm;rate=24000 یا audio/L16).
+ */
+export function audioFromResponse(buf: Buffer, contentType: string): TtsResult {
+  const ct = contentType.toLowerCase();
+  if (ct.includes("json") || (buf[0] === 0x7b && !sniffMime(buf, "").length)) {
+    let data: unknown;
+    try {
+      data = JSON.parse(buf.toString("utf8"));
+    } catch {
+      throw new Error("پاسخ سرویس صدا JSON نامعتبر بود");
+    }
+    for (const path of BASE64_PATHS) {
+      const v = getByPath(data, path);
+      if (typeof v === "string" && v.length > 100) {
+        const m = v.match(/^data:([^;,]+)[^,]*,/);
+        const audio = Buffer.from(v.replace(/^data:[^,]+,/, ""), "base64");
+        const sniffed = sniffMime(audio, "");
+        if (sniffed) return { audio, mime: sniffed };
+        const fmt = String(getByPath(data, "format") ?? getByPath(data, "mime_type") ?? m?.[1] ?? "");
+        return /pcm|l16|raw/i.test(fmt) || !fmt ? { audio: pcmToWav(audio, rateOf(fmt)), mime: "audio/wav" } : { audio, mime: fmt.includes("/") ? fmt : "audio/mpeg" };
+      }
+    }
+    throw new Error(`پاسخ سرویس صدا فایل صوتی نداشت: ${buf.toString("utf8").slice(0, 200)}`);
+  }
+  const sniffed = sniffMime(buf, "");
+  if (sniffed) return { audio: buf, mime: sniffed };
+  if (/pcm|l16|raw/.test(ct)) return { audio: pcmToWav(buf, rateOf(ct)), mime: "audio/wav" };
+  return { audio: buf, mime: ct.startsWith("audio/") ? ct.split(";")[0] : "audio/mpeg" };
+}
+
+function rateOf(s: string): number {
+  const m = s.match(/rate=(\d{4,6})/i);
+  return m ? Number(m[1]) : 24000;
 }
 
 class HttpTts implements TtsProvider {
@@ -66,6 +128,17 @@ class HttpTts implements TtsProvider {
   }
 }
 
+/** بدنه‌ی /audio/speech ؛ VOICE=- یعنی صدا فرستاده نشود و سرویس صدای پیش‌فرض خودش را بگذارد */
+export function openAiSpeechBody(env: Cfg, text: string): Record<string, unknown> {
+  const voice = env("VOICE", "alloy");
+  return {
+    model: env("MODEL", "tts-1"),
+    ...(voice !== "-" ? { voice } : {}),
+    input: text,
+    response_format: "mp3",
+  };
+}
+
 class OpenAITts implements TtsProvider {
   constructor(
     public id: string,
@@ -79,17 +152,11 @@ class OpenAITts implements TtsProvider {
     const res = await fetch(`${base}/audio/speech`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders(env) },
-      body: JSON.stringify({
-        model: env("MODEL", "tts-1"),
-        voice: env("VOICE", "alloy"),
-        input: text,
-        response_format: "mp3",
-      }),
+      body: JSON.stringify(openAiSpeechBody(env, text)),
       signal: AbortSignal.timeout(Number(env("TIMEOUT_MS", "20000")) || 20000),
     });
     if (!res.ok) throw new Error(`TTS HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
-    const buf = Buffer.from(await res.arrayBuffer());
-    return { audio: buf, mime: sniffMime(buf) };
+    return audioFromResponse(Buffer.from(await res.arrayBuffer()), res.headers.get("content-type") ?? "");
   }
 }
 

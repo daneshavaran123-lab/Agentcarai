@@ -78,7 +78,7 @@ liara env set --app davoodi-aicar \
 
 | متغیر | توضیح |
 |---|---|
-| `LIARA_AI_URL` و `LIARA_AI_KEY` | ساده‌ترین راه با هوش مصنوعی خود لیارا: نشانی پایه و کلید از پنل لیارا ← هوش مصنوعی. مدل زبانی و گفتار به متن هر دو با `google/gemini-3-flash-preview` (مدل صدا را مستقیم می‌شنود). اختیاری: `LIARA_AI_MODEL`، `LIARA_STT_MODEL` (`off` = بدون گفتار)، `LIARA_AI_REASONING`. اگر دیتفا هم باشد، هر بخش اول از لیارا می‌آید ([providers.md](providers.md)) |
+| `LIARA_AI_URL` و `LIARA_AI_KEY` | ساده‌ترین راه با هوش مصنوعی خود لیارا: نشانی پایه و کلید از پنل لیارا ← هوش مصنوعی. مدل زبانی و گفتار به متن هر دو با `google/gemini-3-flash-preview` (مدل صدا را مستقیم می‌شنود). اختیاری: `LIARA_AI_MODEL`، `LIARA_STT_MODEL` (`off` = بدون گفتار)، `LIARA_AI_REASONING`. اگر دیتفا هم باشد، هر بخش اول از لیارا می‌آید. صدای دستیار در پنل ← «امتحان صدا» انتخاب می‌شود ([providers.md](providers.md)) |
 | `DITFA_API_KEY` | ساده‌ترین راه وصل کردن هوش مصنوعی: فقط کلید دیتفا. مدل زبانی `ditfa/fa-live-v1` و گفتار به متن (ویسپر، `whisper-1`) خودشان تنظیم می‌شوند و دکمه‌ی میکروفون ظاهر می‌شود. اختیاری: `DITFA_STT_MODEL` (نام دیگر مدل ویسپر، یا `off`)، `DITFA_LLM_MODEL`، و برای پاسخ صوتی `DITFA_TTS_MODEL` و `DITFA_TTS_VOICE`. هر متغیر `LLM_*`/`STT_*`/`TTS_*` و موتورهای پنل بر این مقدم‌اند ([providers.md](providers.md)) |
 | `SEED_SAMPLE_CARS` | `true` فقط برای نمایش: اگر جدول خودروها خالی باشد ۱۲ خودروی نمونه اضافه می‌شود |
 | `EMBED_ALLOWED_ORIGINS` | سایت‌هایی که می‌توانند ابزارک را نشان دهند، مثلاً `https://davoudi.ir https://www.davoudi.ir` (خالی = همه) |

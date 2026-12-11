@@ -134,7 +134,11 @@ export function AiServicesForm({ initial, canStoreKeys, envInfo }: { initial: Pu
             <label className="block max-w-md space-y-1 text-sm">
               <span className="font-medium">صدای فعال</span>
               <select className="input" value={s.tts} onChange={(e) => set({ tts: e.target.value })}>
-                {options("tts", [{ v: "env", l: envLabel(envInfo.tts) }, { v: "none", l: "بدون صدا" }]).map((o) => (
+                {options("tts", [
+                  { v: "env", l: envLabel(envInfo.tts) },
+                  { v: "none", l: "بدون صدا" },
+                  ...(s.liaraTts ? [{ v: "liara", l: `صدای لیارا (${s.liaraTts.model}) — از «امتحان صدا»` }] : []),
+                ]).map((o) => (
                   <option key={o.v} value={o.v}>{o.l}</option>
                 ))}
               </select>

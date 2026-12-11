@@ -19,6 +19,7 @@ const ITEMS = [
   { href: "/admin/sales-test", label: "آزمون فروش" },
   { href: "/admin/eval", label: "آزمون گفتار" },
   { href: "/admin/ai", label: "سرویس‌های هوش مصنوعی" },
+  { href: "/admin/voices", label: "امتحان صدا" },
   { href: "/admin/channels", label: "کانال‌ها (سایت، اینستا، اپ)" },
   { href: "/admin/sms", label: "پیامک‌ها" },
   { href: "/admin/settings", label: "تنظیمات" },

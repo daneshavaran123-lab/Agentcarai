@@ -3,7 +3,7 @@
 // کلیدهای API تعریف‌شده در پنل با AES-256-GCM و کلیدی برگرفته از SETTINGS_SECRET (یا SESSION_SECRET) رمز می‌شوند.
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { envCfg, env, type Cfg } from "./providers/http";
+import { envCfg, env, liaraConnection, type Cfg } from "./providers/http";
 import { makeLlm, type LlmProvider } from "./providers/llm";
 import { makeStt, type SttProvider } from "./providers/stt";
 import { makeTts, type TtsProvider } from "./providers/tts";
@@ -33,7 +33,10 @@ export type AiSettings = {
   /** اگر موتور اصلی اطمینانی کمتر از این داد، موتور دوم هم بررسی کند */
   sttMinConfidence: number;
   llm: string;
+  /** env ، none ، liara (صدای انتخاب‌شده در «امتحان صدا») یا شناسه‌ی موتور */
   tts: string;
+  /** صدای انتخاب‌شده از هوش مصنوعی لیارا در صفحه‌ی «امتحان صدا» */
+  liaraTts?: { model: string; voice: string } | null;
   /** صدای مشتری برای بازبینی خطاها نگه داشته شود؟ (به مشتری در خوشامد اطلاع دهید) */
   keepAudio: boolean;
   /** صدا بعد از چند روز خودکار پاک شود */
@@ -162,9 +165,19 @@ export async function getLlm(): Promise<LlmProvider> {
   return e ? makeLlm(e.provider, e.id, e.name, engineCfg(e)) : envLlm();
 }
 
+/** موتور صدای لیارا با مدل و صدای داده‌شده؛ نشانی و کلید از LIARA_AI_URL و LIARA_AI_KEY */
+export function liaraTts(model: string, voice: string): TtsProvider | null {
+  const conn = liaraConnection();
+  if (!conn || !model) return null;
+  const cfg: Cfg = (name, fallback = "") =>
+    ({ BASE_URL: conn.base, API_KEY: conn.key, MODEL: model, VOICE: voice || "-", TIMEOUT_MS: "30000" })[name] ?? fallback;
+  return makeTts("openai", "liara", `صدای لیارا (${model}${voice ? ` · ${voice}` : ""})`, cfg);
+}
+
 export async function getTts(): Promise<TtsProvider | null> {
   const s = await getAiSettings();
   if (s.tts === "none") return null;
+  if (s.tts === "liara") return s.liaraTts ? liaraTts(s.liaraTts.model, s.liaraTts.voice) : null;
   const e = s.tts !== "env" ? findEngine(s, "tts", s.tts) : null;
   return e ? makeTts(e.provider, e.id, e.name, engineCfg(e)) : envTts();
 }
@@ -173,6 +186,7 @@ export async function engineById(kind: ServiceKind, id: string): Promise<SttProv
   if (kind === "stt") return sttById(id);
   const s = await getAiSettings();
   if (id === "env") return kind === "llm" ? envLlm() : envTts();
+  if (kind === "tts" && id === "liara") return s.liaraTts ? liaraTts(s.liaraTts.model, s.liaraTts.voice) : null;
   const e = findEngine(s, kind, id);
   if (!e) return null;
   return kind === "llm" ? makeLlm(e.provider, e.id, e.name, engineCfg(e)) : makeTts(e.provider, e.id, e.name, engineCfg(e));
@@ -246,10 +260,22 @@ export async function saveAiSettings(input: PublicAiSettings, keys: Record<strin
     sttRecheck: ["off", "uncertain", "always"].includes(input.sttRecheck) ? input.sttRecheck : "uncertain",
     sttMinConfidence: Math.min(1, Math.max(0, Number(input.sttMinConfidence) || 0)),
     llm: ok("llm", input.llm, ["env"]) ? input.llm : "env",
-    tts: ok("tts", input.tts, ["env", "none"]) ? input.tts : "env",
+    tts: ok("tts", input.tts, ["env", "none", ...(current.liaraTts ? ["liara"] : [])]) ? input.tts : "env",
+    liaraTts: current.liaraTts ?? null,
     keepAudio: input.keepAudio === true,
     audioDays: Math.min(365, Math.max(1, Math.round(Number(input.audioDays) || 30))),
   };
+  await setSetting(KEY, next);
+  invalidateAiSettings();
+  return next;
+}
+
+/** صدای لیارا را از صفحه‌ی «امتحان صدا» انتخاب یا خاموش می‌کند */
+export async function setLiaraVoice(choice: { model: string; voice: string } | null): Promise<AiSettings> {
+  const current = await getAiSettings();
+  const next: AiSettings = choice
+    ? { ...current, tts: "liara", liaraTts: choice }
+    : { ...current, tts: current.tts === "liara" ? "none" : current.tts };
   await setSetting(KEY, next);
   invalidateAiSettings();
   return next;

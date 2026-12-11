@@ -5,7 +5,7 @@ import { ENGINE_FIELDS, KIND_LABEL, PROVIDER_LABEL } from "@/lib/ai-fields";
 import type { PublicAiSettings, PublicEngine, ServiceKind } from "@/lib/ai-services";
 import { useWavRecorder } from "./use-wav-recorder";
 
-type EnvInfo = { stt: string | null; llm: string; tts: string | null };
+type EnvInfo = { stt: string | null; llm: string; tts: string | null; /** Piper روی سرور نصب است */ piper?: boolean };
 
 const PRESETS: Record<ServiceKind, { provider: string; label: string; config: Record<string, string> }[]> = {
   stt: [
@@ -138,6 +138,7 @@ export function AiServicesForm({ initial, canStoreKeys, envInfo }: { initial: Pu
                   { v: "env", l: envLabel(envInfo.tts) },
                   { v: "none", l: "بدون صدا" },
                   ...(s.liaraTts ? [{ v: "liara", l: `صدای لیارا (${s.liaraTts.model}) — از «امتحان صدا»` }] : []),
+                  ...(envInfo.piper || s.tts === "piper" ? [{ v: "piper", l: "Piper – فارسی (Ganji)، روی سرور خودمان" }] : []),
                 ]).map((o) => (
                   <option key={o.v} value={o.v}>{o.l}</option>
                 ))}

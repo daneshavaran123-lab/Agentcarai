@@ -1,6 +1,7 @@
 import { aiStatus, canStoreKeys } from "@/lib/ai-services";
 import { DB_HELP, checkDb } from "@/lib/health";
 import { presetInfo } from "@/lib/providers/http";
+import { piperInstall } from "@/lib/providers/piper";
 import { diagnoseAi, type Diagnosis } from "@/lib/ai-diagnose";
 import { lastAiErrors } from "@/lib/ai-errors";
 
@@ -64,6 +65,7 @@ export default async function StatusPage({ searchParams }: { searchParams: Promi
   const db = await checkDb();
   const help = DB_HELP[db.state];
   const ai = db.state === "ok" ? await aiStatus().catch(() => null) : null;
+  const piper = piperInstall();
   const diag = testNow && db.state === "ok" ? await diagnoseAi().catch(() => null) : null;
   const errors = lastAiErrors();
   const ago = (m: number) => {
@@ -146,6 +148,11 @@ export default async function StatusPage({ searchParams }: { searchParams: Promi
               }
             />
             <Row ok={ai.tts ? true : "warn"} title={`متن به گفتار: ${ai.tts ?? "ندارد"}`} />
+            <Row
+              ok={piper ? true : ai.ttsId === "piper" ? false : "warn"}
+              title={piper ? `Piper (صدای روی سرور): نصب است · ${piper.voice}` : "Piper (صدای روی سرور): نصب نیست"}
+              detail={piper ? "در «امتحان صدا» قابل انتخاب است." : "پوشه‌ی piper همراه برنامه نیست؛ با گردش‌کار استقرار گیت‌هاب دوباره منتشر کنید."}
+            />
           </>
         )}
       </ul>

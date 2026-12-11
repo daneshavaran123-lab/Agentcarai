@@ -108,6 +108,16 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `team_id=${teamId}\n`);
           EOF
 
+      # صدای فارسی روی سرور خودمان: Piper و صدای Ganji همراه برنامه آپلود می‌شوند (هنگام مکالمه دانلودی نیست)
+      - name: Cache Piper and the Ganji voice
+        uses: actions/cache@v4
+        with:
+          path: web/piper
+          key: piper-${{ hashFiles('web/scripts/fetch-piper.sh') }}
+
+      - name: Fetch Piper and the Ganji voice
+        run: bash scripts/fetch-piper.sh && du -sh piper
+
       - name: Deploy
         env:
           LIARA_API_TOKEN: ${{ secrets.LIARA_API_TOKEN }}

@@ -5,6 +5,8 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["pg", "exceljs", "mpg123-decoder"],
   // رمزگشای MP3 آواتار زنده بیرون از باندل بارگذاری می‌شود؛ فایل‌هایش باید در خروجی standalone باشند
   outputFileTracingIncludes: {
+    // Piper و صدای فارسی (scripts/fetch-piper.sh) کنار server.js کپی می‌شوند؛ اگر پوشه نباشد چیزی کپی نمی‌شود
+    "/**": ["./piper/**/*"],
     "/api/avatar-engine/**": [
       "./node_modules/mpg123-decoder/**/*",
       "./node_modules/@wasm-audio-decoders/common/**/*",

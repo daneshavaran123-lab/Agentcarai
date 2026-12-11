@@ -1,0 +1,76 @@
+# بررسی Piper و صدای فارسی Ganji پیش از استقرار: مجوز مدل، ساخت چند جمله‌ی واقعی منشی و زمان هر کدام.
+# فایل‌های صوتی ساخته‌شده به‌صورت Artifact همین اجرا گذاشته می‌شوند تا بشود گوش داد.
+name: Piper voice check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Fetch Piper and the Ganji voice
+        run: bash scripts/fetch-piper.sh
+
+      - name: Voice repository version and model card
+        run: |
+          echo "piper-voices commit: $(curl -fsSL https://huggingface.co/api/models/rhasspy/piper-voices | jq -r .sha)"
+          echo "----- MODEL_CARD -----"
+          cat piper/MODEL_CARD
+          echo "----- voice config (audio, espeak) -----"
+          jq -c '{audio, espeak, language, dataset}' piper/fa_IR-ganji-medium.onnx.json
+          ls -la piper
+
+      - name: Speak real sentences and time them
+        run: |
+          npm ci --no-audit --no-fund
+          npx tsc -p tsconfig.test.json
+          mkdir -p ../voice-samples
+          node - <<'JS'
+          const fs = require("fs");
+          const { PiperTts } = require("./.test-build/lib/providers/piper.js");
+          const { textForSpeech } = require("./.test-build/lib/speech-text.js");
+          const lines = [
+            "سلام، به نمایشگاه خودرو داوودی خوش اومدید. در خدمتم.",
+            "پژو ۲۰۶، مدل ۱۴۰۱، قیمت ۷۵۰ میلیون تومان.",
+            "الان یه تارای سفید مدل ۱۴۰۳ داریم، قیمتش ۸۵۰ میلیون تومنه. برای چه کاری ماشین می‌خواید؟",
+            "دنا پلاس توربو ۱۴۰۲، کارکرد ۱۲ هزار کیلومتر، ۱ میلیارد و ۲۰۰ میلیون.",
+            "راستش الان تارا سفید موجود نداریم، ولی می‌تونم درخواستتون رو ثبت کنم که به محض اینکه رسید بهتون خبر بدیم. راستی، با کی صحبت می‌کنم؟",
+            "شماره‌ی ۰۹۱۲۳۴۵۶۷۸۹ رو ثبت کردم. فردا ساعت ۱۰:۳۰ منتظرتون هستیم.",
+          ];
+          (async () => {
+            const tts = new PiperTts();
+            for (const [i, line] of lines.entries()) {
+              const text = textForSpeech(line);
+              const t0 = Date.now();
+              const r = await tts.synthesize(text);
+              const ms = Date.now() - t0;
+              const rate = r.audio.readUInt32LE(24), bytes = r.audio.readUInt32LE(40);
+              const sec = bytes / (rate * 2);
+              fs.writeFileSync(`../voice-samples/${i + 1}.wav`, r.audio);
+              console.log(`${i + 1}. ${ms} ms for ${sec.toFixed(1)} s of speech (${rate} Hz) | ${text}`);
+            }
+          })().catch((e) => { console.error(e); process.exit(1); });
+          JS
+          nproc; grep -m1 "model name" /proc/cpuinfo
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: piper-ganji-samples
+          path: voice-samples
+          retention-days: 7

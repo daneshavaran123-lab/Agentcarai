@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/ui";
 import { canStoreKeys, getAiSettings, toPublic } from "@/lib/ai-services";
 import { requireAdmin } from "@/lib/auth";
 import { env } from "@/lib/providers/http";
+import { piperInstall } from "@/lib/providers/piper";
 
 export default async function AiServicesPage() {
   await requireAdmin();
@@ -14,6 +15,7 @@ export default async function AiServicesPage() {
     stt: sttP === "none" ? null : `${sttP}${env("STT_MODEL") ? ` · ${env("STT_MODEL")}` : ""}`,
     llm: llmP === "mock" ? "حالت نمایشی" : `${env("LLM_MODEL") || llmP}`,
     tts: ttsP === "none" ? null : ttsP,
+    piper: Boolean(piperInstall()),
   };
   return (
     <div className="space-y-6">

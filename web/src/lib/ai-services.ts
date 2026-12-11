@@ -6,6 +6,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { envCfg, env, liaraConnection, type Cfg } from "./providers/http";
 import { makeLlm, type LlmProvider } from "./providers/llm";
 import { makeStt, type SttProvider } from "./providers/stt";
+import { PiperTts, piperInstall } from "./providers/piper";
 import { makeTts, type TtsProvider } from "./providers/tts";
 import { getSetting, setSetting } from "./settings";
 
@@ -33,7 +34,7 @@ export type AiSettings = {
   /** اگر موتور اصلی اطمینانی کمتر از این داد، موتور دوم هم بررسی کند */
   sttMinConfidence: number;
   llm: string;
-  /** env ، none ، liara (صدای انتخاب‌شده در «امتحان صدا») یا شناسه‌ی موتور */
+  /** env ، none ، liara (صدای انتخاب‌شده در «امتحان صدا»)، piper (صدای روی سرور خودمان) یا شناسه‌ی موتور */
   tts: string;
   /** صدای انتخاب‌شده از هوش مصنوعی لیارا در صفحه‌ی «امتحان صدا» */
   liaraTts?: { model: string; voice: string } | null;
@@ -178,6 +179,8 @@ export async function getTts(): Promise<TtsProvider | null> {
   const s = await getAiSettings();
   if (s.tts === "none") return null;
   if (s.tts === "liara") return s.liaraTts ? liaraTts(s.liaraTts.model, s.liaraTts.voice) : null;
+  // اگر Piper نصب نباشد، خطایش در «وضعیت سرور» ثبت می‌شود و پاسخ متنی سر جایش می‌ماند
+  if (s.tts === "piper") return new PiperTts();
   const e = s.tts !== "env" ? findEngine(s, "tts", s.tts) : null;
   return e ? makeTts(e.provider, e.id, e.name, engineCfg(e)) : envTts();
 }
@@ -187,6 +190,7 @@ export async function engineById(kind: ServiceKind, id: string): Promise<SttProv
   const s = await getAiSettings();
   if (id === "env") return kind === "llm" ? envLlm() : envTts();
   if (kind === "tts" && id === "liara") return s.liaraTts ? liaraTts(s.liaraTts.model, s.liaraTts.voice) : null;
+  if (kind === "tts" && id === "piper") return new PiperTts();
   const e = findEngine(s, kind, id);
   if (!e) return null;
   return kind === "llm" ? makeLlm(e.provider, e.id, e.name, engineCfg(e)) : makeTts(e.provider, e.id, e.name, engineCfg(e));
@@ -202,6 +206,7 @@ export async function aiStatus() {
     sttRecheck: s.sttRecheck,
     llm: { id: llm.id, name: llm.name, model: llm.model, toolMode: llm.toolMode, mock: llm.id === "mock" },
     tts: tts?.name ?? null,
+    ttsId: tts?.id ?? null,
   };
 }
 
@@ -260,7 +265,9 @@ export async function saveAiSettings(input: PublicAiSettings, keys: Record<strin
     sttRecheck: ["off", "uncertain", "always"].includes(input.sttRecheck) ? input.sttRecheck : "uncertain",
     sttMinConfidence: Math.min(1, Math.max(0, Number(input.sttMinConfidence) || 0)),
     llm: ok("llm", input.llm, ["env"]) ? input.llm : "env",
-    tts: ok("tts", input.tts, ["env", "none", ...(current.liaraTts ? ["liara"] : [])]) ? input.tts : "env",
+    tts: ok("tts", input.tts, ["env", "none", ...(current.liaraTts ? ["liara"] : []), ...(piperInstall() || current.tts === "piper" ? ["piper"] : [])])
+      ? input.tts
+      : "env",
     liaraTts: current.liaraTts ?? null,
     keepAudio: input.keepAudio === true,
     audioDays: Math.min(365, Math.max(1, Math.round(Number(input.audioDays) || 30))),
@@ -270,12 +277,21 @@ export async function saveAiSettings(input: PublicAiSettings, keys: Record<strin
   return next;
 }
 
-/** صدای لیارا را از صفحه‌ی «امتحان صدا» انتخاب یا خاموش می‌کند */
+/** صدای لیارا را از صفحه‌ی «امتحان صدا» انتخاب یا صدا را خاموش می‌کند */
 export async function setLiaraVoice(choice: { model: string; voice: string } | null): Promise<AiSettings> {
   const current = await getAiSettings();
   const next: AiSettings = choice
     ? { ...current, tts: "liara", liaraTts: choice }
-    : { ...current, tts: current.tts === "liara" ? "none" : current.tts };
+    : { ...current, tts: ["liara", "piper"].includes(current.tts) ? "none" : current.tts };
+  await setSetting(KEY, next);
+  invalidateAiSettings();
+  return next;
+}
+
+/** Piper (صدای روی سرور خودمان) را صدای تماس‌ها می‌کند؛ انتخاب قبلی لیارا برای برگشتن نگه داشته می‌شود */
+export async function setPiperVoice(): Promise<AiSettings> {
+  const current = await getAiSettings();
+  const next: AiSettings = { ...current, tts: "piper" };
   await setSetting(KEY, next);
   invalidateAiSettings();
   return next;

@@ -59,14 +59,62 @@ jobs:
             exit 1
           fi
 
-      - name: Deploy
+      # برنامه را در حساب شخصی و همه‌ی تیم‌های همین کلید پیدا می‌کند (بدون نوشتن نام برنامه‌ها و تیم‌ها در لاگ عمومی)
+      - name: Find the app on Liara
+        id: find
         env:
           LIARA_API_TOKEN: ${{ secrets.LIARA_API_TOKEN }}
           APP: ${{ inputs.app }}
         run: |
+          node --input-type=module <<'EOF'
+          import { appendFileSync } from "node:fs";
+          const api = process.env.LIARA_API_URL || "https://api.liara.ir/";
+          const app = process.env.APP.trim();
+          const get = async (path, params = {}) => {
+            const url = new URL(path, api);
+            for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
+            const res = await fetch(url, { headers: { Authorization: `Bearer ${process.env.LIARA_API_TOKEN}` } });
+            if (res.status === 401) {
+              console.log("::error::The Liara key is not valid (401). Make a new API key in the Liara console and put it in LIARA_API_TOKEN.");
+              process.exit(1);
+            }
+            if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+            return res.json();
+          };
+          const has = async (teamID) => {
+            const { projects = [] } = await get("v1/projects", { teamID });
+            return { count: projects.length, found: projects.some((p) => p.project_id === app) };
+          };
+          const personal = await has("");
+          let teamId = "";
+          let teams = [];
+          if (!personal.found) {
+            teams = (await get("v2/teams", { page: 1, count: 100 })).teams ?? [];
+            for (const t of teams) {
+              if ((await has(t._id)).found) {
+                teamId = t._id;
+                break;
+              }
+            }
+          }
+          if (!personal.found && !teamId) {
+            console.log(`::error::No app named '${app}' for this key (personal apps: ${personal.count}, teams: ${teams.length}). Copy the exact app name from the Liara console, or make the key in the account that owns the app.`);
+            process.exit(1);
+          }
+          console.log(teamId ? "Found the app in a team." : "Found the app in the personal account.");
+          appendFileSync(process.env.GITHUB_OUTPUT, `team_id=${teamId}\n`);
+          EOF
+
+      - name: Deploy
+        env:
+          LIARA_API_TOKEN: ${{ secrets.LIARA_API_TOKEN }}
+          APP: ${{ inputs.app }}
+          TEAM_ID: ${{ steps.find.outputs.team_id }}
+        run: |
           npx --yes @liara/cli@9 deploy \
             --app "$APP" \
             --api-token "$LIARA_API_TOKEN" \
+            ${TEAM_ID:+--team-id "$TEAM_ID"} \
             --platform next \
             --port 3000 \
             --no-app-logs \

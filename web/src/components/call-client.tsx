@@ -563,8 +563,9 @@ export function CallClient({
         let data: TurnData;
         let ok = res.ok;
         let shownHeard = false;
+        let shownReply = false;
         if ((res.headers.get("content-type") ?? "").includes("ndjson") && res.body) {
-          // پاسخ مرحله‌ای: متن شنیده‌شده زودتر می‌رسد و همان لحظه نشان داده می‌شود
+          // پاسخ مرحله‌ای: متن شنیده‌شده و متن پاسخ زودتر می‌رسند و همان لحظه نشان داده می‌شوند
           data = {};
           const reader = res.body.getReader();
           const dec = new TextDecoder();
@@ -581,6 +582,10 @@ export function CallClient({
               if (msg.type === "heard" && msg.userText) {
                 add({ role: "user", text: msg.userText });
                 shownHeard = true;
+              } else if (msg.type === "reply" && msg.reply) {
+                // متن پاسخ پیش از آماده شدن صدا نشان داده می‌شود
+                add({ role: "assistant", text: msg.reply });
+                shownReply = true;
               } else if (msg.type === "done") {
                 data = msg;
                 ok = (msg.status ?? 200) < 400;
@@ -597,7 +602,7 @@ export function CallClient({
           return;
         }
         if (body instanceof FormData && data.userText && !shownHeard) add({ role: "user", text: data.userText });
-        if (data.reply) add({ role: "assistant", text: data.reply });
+        if (data.reply && !shownReply) add({ role: "assistant", text: data.reply });
         if (data.live) await followLive(data.reply ?? "", Boolean(data.endCall));
         else await play(data.audio ?? null, Boolean(data.endCall), data.reply ?? "");
       } catch {

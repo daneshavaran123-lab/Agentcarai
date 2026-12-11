@@ -65,14 +65,48 @@ jobs:
           start=$(curl -s -m 30 -X POST "$URL/api/call/start" -H 'content-type: application/json' -d '{"mode":"voice","source":"site-check","withAudio":false}')
           id=$(printf '%s' "$start" | jq -r '.callId // empty')
           if [ -z "$id" ]; then echo "start failed: $(printf '%s' "$start" | head -c 300)"; exit 1; fi
-          for i in 1 2; do
-            t0=$(date +%s.%N)
-            turn=$(curl -s -m 120 -X POST "$URL/api/call/turn" -F "callId=$id" -F withAudio=true -F "audio=@speech.wav;type=audio/wav")
-            t1=$(date +%s.%N)
-            echo "--- try $i (whole request: $(echo "$t1 - $t0" | bc) s)"
-            echo "heard: $(printf '%s' "$turn" | jq -r '.userText // .error // "?"')"
-            echo "reply: $(printf '%s' "$turn" | jq -r '.reply // ""')"
-            echo "timings: $(printf '%s' "$turn" | jq -c '.timings // {}')"
-            echo "voice: $(printf '%s' "$turn" | jq -r 'if .audio then "yes (\(.audio.mime))" else "no" end')"
-          done
+          # پاسخ مرحله‌ای (stream): زمان رسیدن متن شنیده‌شده، متن پاسخ و صدا جدا اندازه گرفته می‌شود
+          ID="$id" node - <<'JS'
+          const fs = require("fs");
+          const wav = fs.readFileSync("speech.wav");
+          (async () => {
+            for (const i of [1, 2]) {
+              const form = new FormData();
+              form.set("callId", process.env.ID);
+              form.set("withAudio", "true");
+              form.set("stream", "true");
+              form.set("audio", new Blob([wav], { type: "audio/wav" }), "speech.wav");
+              const t0 = Date.now();
+              const at = {};
+              let done = {};
+              const res = await fetch(`${process.env.URL}/api/call/turn`, { method: "POST", body: form, signal: AbortSignal.timeout(120000) });
+              const reader = res.body.getReader();
+              const dec = new TextDecoder();
+              let buf = "";
+              for (;;) {
+                const { value, done: end } = await reader.read();
+                if (value) buf += dec.decode(value, { stream: true });
+                let nl;
+                while ((nl = buf.indexOf("\n")) >= 0) {
+                  const line = buf.slice(0, nl).trim();
+                  buf = buf.slice(nl + 1);
+                  if (!line) continue;
+                  const msg = JSON.parse(line);
+                  at[msg.type] = (Date.now() - t0) / 1000;
+                  if (msg.type === "done") done = msg;
+                }
+                if (end) break;
+              }
+              if (!at.done) { try { done = JSON.parse(buf); at.done = (Date.now() - t0) / 1000; } catch {} }
+              const audio = done.audio ? Buffer.from(done.audio.base64, "base64") : null;
+              const secs = audio && audio.subarray(0, 4).toString() === "RIFF" ? (audio.readUInt32LE(40) / audio.readUInt32LE(28)).toFixed(1) + " s" : "";
+              console.log(`--- try ${i} (whole request: ${at.done ?? "?"} s; heard after ${at.heard ?? "-"} s, reply text after ${at.reply ?? "-"} s)`);
+              console.log(`heard: ${done.userText ?? done.error ?? "?"}`);
+              console.log(`reply: ${done.reply ?? ""}`);
+              console.log(`timings: ${JSON.stringify(done.timings ?? {})}`);
+              console.log(`voice: ${audio ? `yes (${done.audio.mime}, ${Math.round(audio.length / 1024)} KB${secs ? `, ${secs} of speech` : ""})` : "no"}`);
+              if (at.reply && at.done) console.log(`from reply text on screen to voice ready: ${(at.done - at.reply).toFixed(1)} s`);
+            }
+          })().catch((e) => { console.log("voice check failed:", e.message); process.exit(1); });
+          JS
           curl -s -m 30 -X POST "$URL/api/call/end" -H 'content-type: application/json' -d "{\"callId\":\"$id\"}" > /dev/null || true

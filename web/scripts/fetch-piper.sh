@@ -9,8 +9,8 @@ PIPER_RELEASE=2023.11.14-2
 PIPER_SHA256=a50cb45f355b7af1f6d758c1b360717877ba0a398cc8cbe6d2a7a3a26e225992
 VOICE=fa_IR-ganji-medium
 # نسخه‌ی ثابت مخزن صداها؛ برای به‌روزرسانی، شناسه‌ی commit تازه و sha256 تازه را بگذارید
-VOICES_REV="${PIPER_VOICES_REV:-main}"
-VOICE_SHA256="${PIPER_VOICE_SHA256:-}"
+VOICES_REV="${PIPER_VOICES_REV:-a71e68ee0ba811eb9dccd018bcc7c824aaf3ac3e}"
+VOICE_SHA256="${PIPER_VOICE_SHA256:-6a98504bb77dc2fd3a863c977d37e67a6a525fdf661917385d569a3ff78e6cae}"
 DEST=piper
 
 if [ -x "$DEST/piper" ] && [ -s "$DEST/$VOICE.onnx" ]; then

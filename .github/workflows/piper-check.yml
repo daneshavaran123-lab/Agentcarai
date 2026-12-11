@@ -30,8 +30,11 @@ jobs:
       - name: Voice repository version and model card
         run: |
           echo "piper-voices commit: $(curl -fsSL https://huggingface.co/api/models/rhasspy/piper-voices | jq -r .sha)"
+          echo "piper-voices license: $(curl -fsSL https://huggingface.co/api/models/rhasspy/piper-voices | jq -r '.cardData.license // "?"')"
           echo "----- MODEL_CARD -----"
           cat piper/MODEL_CARD
+          echo "----- MODEL_CARD of the voice it was fine-tuned from (amir) -----"
+          curl -fsSL "https://huggingface.co/rhasspy/piper-voices/resolve/a71e68ee0ba811eb9dccd018bcc7c824aaf3ac3e/fa/fa_IR/amir/medium/MODEL_CARD" || echo "(not found)"
           echo "----- voice config (audio, espeak) -----"
           jq -c '{audio, espeak, language, dataset}' piper/fa_IR-ganji-medium.onnx.json
           ls -la piper

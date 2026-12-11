@@ -53,13 +53,17 @@ export async function POST(req: Request) {
     const r = await handleTurn(args);
     return Response.json(r.body, { status: r.status });
   }
-  // stream=true: هر خط یک JSON؛ اول متن شنیده‌شده (تا مشتری زود ببیند)، آخر نتیجه‌ی کامل با type=done
+  // stream=true: هر خط یک JSON؛ اول متن شنیده‌شده (heard)، بعد متن پاسخ (reply)، آخر نتیجه‌ی کامل و صدا (done)
   const enc = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
       const send = (o: Record<string, unknown>) => controller.enqueue(enc.encode(`${JSON.stringify(o)}\n`));
       try {
-        const r = await handleTurn(args, (userText) => send({ type: "heard", userText }));
+        const r = await handleTurn(
+          args,
+          (userText) => send({ type: "heard", userText }),
+          (reply) => send({ type: "reply", reply }),
+        );
         send({ type: "done", status: r.status, ...r.body });
       } catch (e) {
         send({ type: "done", status: 500, error: e instanceof Error ? e.message : "خطا" });
@@ -75,7 +79,7 @@ export async function POST(req: Request) {
 type TurnArgs = { callId: string; text: string; audioFile: File | null; withAudio: boolean; live: boolean };
 type TurnOut = { status: number; body: Record<string, unknown> };
 
-async function handleTurn(a: TurnArgs, onHeard?: (userText: string) => void): Promise<TurnOut> {
+async function handleTurn(a: TurnArgs, onHeard?: (userText: string) => void, onReply?: (reply: string) => void): Promise<TurnOut> {
   const { callId, audioFile, withAudio, live } = a;
   let text = a.text;
   const timings: { stt_ms?: number; llm_ms?: number; tts_ms?: number } = {};
@@ -108,6 +112,8 @@ async function handleTurn(a: TurnArgs, onHeard?: (userText: string) => void): Pr
 
   try {
     const { reply, endCall, userText } = await runTurn(callId, text, timings, input);
+    // متن پاسخ همین حالا فرستاده می‌شود؛ صدا وقتی ساخته شد می‌رسد
+    onReply?.(reply);
     if (live && (await sayLive(callId, reply))) {
       return { status: 200, body: { userText, reply, endCall, audio: null, live: true, timings } };
     }

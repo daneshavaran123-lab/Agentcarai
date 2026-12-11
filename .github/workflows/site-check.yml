@@ -8,6 +8,10 @@ on:
         description: "نشانی سایت"
         required: true
         default: https://davoodi-aicar.liara.run
+      chat:
+        description: "یک پیام آزمایشی «سلام» هم بفرستد؟ (یک گفت‌وگوی کوتاه با منبع site-check در پنل ثبت می‌شود و چند تومان هزینه دارد)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,3 +35,19 @@ jobs:
           check /login
           check /api/call/config
           check /api/health
+      - name: One test message (only when asked)
+        if: ${{ inputs.chat }}
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          start=$(curl -s -m 30 -X POST "$URL/api/call/start" -H 'content-type: application/json' -d '{"mode":"chat","source":"site-check","withAudio":false}')
+          id=$(printf '%s' "$start" | jq -r '.callId // empty')
+          if [ -z "$id" ]; then echo "start failed: $(printf '%s' "$start" | head -c 300)"; exit 1; fi
+          turn=$(curl -s -m 90 -X POST "$URL/api/call/turn" -H 'content-type: application/json' -d "{\"callId\":\"$id\",\"text\":\"سلام\",\"withAudio\":false}")
+          echo "reply: $(printf '%s' "$turn" | jq -r '.reply // .error // "?"')"
+          echo "timings: $(printf '%s' "$turn" | jq -c '.timings // {}')"
+          curl -s -m 30 -X POST "$URL/api/call/end" -H 'content-type: application/json' -d "{\"callId\":\"$id\"}" > /dev/null || true
+          if printf '%s' "$turn" | jq -r '.reply // ""' | grep -q "مشکلی پیش اومد"; then
+            echo "the model did not answer: the site used its fallback reply (see /admin/status and the Liara logs)"
+            exit 1
+          fi

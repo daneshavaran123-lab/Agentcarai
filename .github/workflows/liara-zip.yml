@@ -1,0 +1,68 @@
+# فایل zip آماده برای استقرار با Drag & Drop در کنسول لیارا
+# با هر تغییر در web/ (یا با Run workflow) ساخته می‌شود و همیشه در همین نشانی ثابت است:
+#   https://github.com/daneshavaran123-lab/Agentcarai/releases/download/liara-zip/davoodi-aicar.zip
+# راهنما: docs/liara.md بخش «استقرار با Drag & Drop»
+
+name: Liara zip (drag and drop)
+
+on:
+  push:
+    branches: [claude/car-shop-phone-agent-zebr7m]
+    paths: ["web/**", ".github/workflows/liara-zip.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: liara-zip
+  cancel-in-progress: true
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check the code
+        run: |
+          npx next typegen
+          npx tsc --noEmit
+          npm test
+
+      # فقط فایل‌های گیت (بدون node_modules، .next، .env و داده‌ی واقعی)، با package.json در ریشه‌ی zip
+      - name: Make the zip
+        run: |
+          git archive --format=zip -o ../davoodi-aicar.zip HEAD:web
+          cd ..
+          unzip -l davoodi-aicar.zip | grep -qE ' package.json$'
+          unzip -l davoodi-aicar.zip | grep -qE ' liara.json$'
+          if unzip -l davoodi-aicar.zip | grep -qE '(^|/)\.env|node_modules/|\.xlsx$'; then
+            echo "::error::The zip has a file that must not be uploaded"; exit 1
+          fi
+          ls -lh davoodi-aicar.zip
+
+      - name: Publish the zip
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete liara-zip --cleanup-tag --yes || true
+          gh release create liara-zip davoodi-aicar.zip \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "فایل لیارا برای Drag & Drop (${GITHUB_SHA::7})" \
+            --notes "کنسول لیارا ← برنامه‌ی davoodi-aicar ← استقرار جدید ← Drag & Drop ← همین فایل. پلتفرم Next.js، درگاه 3000. راهنما: docs/liara.md"

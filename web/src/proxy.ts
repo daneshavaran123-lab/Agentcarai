@@ -20,13 +20,20 @@ export function proxy(request: NextRequest) {
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   if (!verifySessionToken(token)) {
     if (request.nextUrl.pathname.startsWith("/api/")) {
-      return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+      return noFrame(NextResponse.json({ error: "unauthorized" }, { status: 401 }));
     }
     const url = new URL("/login", request.url);
     url.searchParams.set("next", request.nextUrl.pathname);
-    return NextResponse.redirect(url);
+    return noFrame(NextResponse.redirect(url));
   }
-  return NextResponse.next();
+  return noFrame(NextResponse.next());
+}
+
+/** پنل فقط در همین دامنه قاب‌پذیر است؛ این‌جا هم گذاشته می‌شود چون next.config ممکن است در میزبان بازنویسی شود */
+function noFrame(res: NextResponse) {
+  res.headers.set("Content-Security-Policy", "frame-ancestors 'self'");
+  res.headers.set("X-Content-Type-Options", "nosniff");
+  return res;
 }
 
 export const config = {

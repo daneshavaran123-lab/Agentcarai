@@ -47,7 +47,8 @@ const isMp3 = (b: Buffer) => b.subarray(0, 3).toString("ascii") === "ID3" || (b[
 
 /** MP3 بدون ffmpeg (WebAssembly)؛ روی لیارا با پلتفرم next هم کار می‌کند */
 async function decodeMp3(buf: Buffer): Promise<{ rate: number; samples: Float32Array } | null> {
-  const { MPEGDecoder } = await import("mpg123-decoder");
+  // بیرون از باندل: اگر لیارا next.config را بازنویسی کند، ساخت به خاطر Worker این بسته نمی‌شکند
+  const { MPEGDecoder } = await import(/* turbopackIgnore: true */ "mpg123-decoder");
   const decoder = new MPEGDecoder();
   await decoder.ready;
   try {

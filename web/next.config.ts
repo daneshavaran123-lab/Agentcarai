@@ -3,6 +3,15 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   output: "standalone",
   serverExternalPackages: ["pg", "exceljs", "mpg123-decoder"],
+  // رمزگشای MP3 آواتار زنده بیرون از باندل بارگذاری می‌شود؛ فایل‌هایش باید در خروجی standalone باشند
+  outputFileTracingIncludes: {
+    "/api/avatar-engine/**": [
+      "./node_modules/mpg123-decoder/**/*",
+      "./node_modules/@wasm-audio-decoders/common/**/*",
+      "./node_modules/@eshaz/web-worker/**/*",
+      "./node_modules/simple-yenc/**/*",
+    ],
+  },
   poweredByHeader: false,
   async headers() {
     const common = [
@@ -19,14 +28,6 @@ const nextConfig: NextConfig = {
       // اسکریپت ابزارک را سایت‌های دیگر بارگذاری می‌کنند
       { source: "/widget.js", headers: [{ key: "Cache-Control", value: "public, max-age=3600" }] },
     ];
-  },
-  turbopack: {
-    rules: {
-      "*.css": {
-        loaders: ["@tailwindcss/turbopack"],
-        as: "*.css",
-      },
-    },
   },
 };
 

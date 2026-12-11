@@ -1,5 +1,6 @@
 // موتور مکالمه: شروع تماس، هر نوبت گفتگو، پایان تماس و خلاصه‌سازی
 
+import { noteAiError } from "../ai-errors";
 import { q, q1 } from "../db";
 import { cleanForChat, cleanForSpeech, normalizePhone, toFaDigits } from "../persian";
 import { jalaliDate, tehranParts } from "../calendar";
@@ -278,6 +279,7 @@ export async function runTurn(
     }
   } catch (e) {
     console.error("LLM error", e);
+    noteAiError("llm", e);
   }
 
   reply = (call.channel === "chat" ? cleanForChat(reply) : cleanForSpeech(reply)) || FALLBACK_REPLY;

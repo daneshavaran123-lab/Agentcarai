@@ -95,3 +95,26 @@ test("پاک کردن متن شنیده‌شده و قالب صدا", () => {
   assert.equal(audioFormat("audio/webm;codecs=opus"), "webm");
   assert.equal(audioFormat("", "a.ogg"), "ogg");
 });
+
+test("پیام‌ها برای Gemini: شروع با کاربر و یکی شدن نقش‌های پشت‌سرهم", async () => {
+  const { normalizeMessages } = await import("./providers/llm");
+  const out = normalizeMessages([
+    { role: "system", content: "s" },
+    { role: "assistant", content: "سلام" },
+    { role: "user", content: "a" },
+    { role: "user", content: "b" },
+    { role: "assistant", content: "c" },
+  ]);
+  assert.deepEqual(
+    out.map((m) => [m.role, m.content]),
+    [["system", "s"], ["user", "(تماس وصل شد)"], ["assistant", "سلام"], ["user", "a\n\nb"], ["assistant", "c"]],
+  );
+  const native = normalizeMessages([
+    { role: "system", content: "s" },
+    { role: "user", content: "u" },
+    { role: "assistant", content: "", tool_calls: [{ id: "1", name: "t", arguments: "{}" }] },
+    { role: "tool", content: "{}", tool_call_id: "1", name: "t" },
+    { role: "assistant", content: "x" },
+  ]);
+  assert.equal(native.length, 5);
+});

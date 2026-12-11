@@ -36,8 +36,10 @@ export async function diagnoseAi(): Promise<Diagnosis> {
       ? null
       : run(() =>
           llm.chat({
+            // همان شکل گفت‌وگوی واقعی: اول خوشامد دستیار، بعد پیام مشتری
             messages: [
               { role: "system", content: "Reply with one short Persian sentence." },
+              { role: "assistant", content: "سلام، در خدمتم." },
               { role: "user", content: "سلام" },
             ],
             temperature: 0,

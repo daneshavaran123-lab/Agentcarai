@@ -1,6 +1,7 @@
 // تشخیص گفتار ترکیبی: موتور اصلی، و برای موارد نامطمئن یا مبهم یک موتور دوم.
 // نتیجه‌ی دو موتور با بانک نام خودروها مقایسه می‌شود؛ اگر هم‌نظر نبودند، نام‌ها «در انتظار تأیید مشتری» می‌مانند.
 
+import { noteAiError } from "./ai-errors";
 import { getAiSettings, getPrimaryStt, getSecondaryStt } from "./ai-services";
 import { sttVocabulary, understandCarNames } from "./cars/names";
 import type { CarUnderstanding } from "./cars/vocab";
@@ -53,6 +54,7 @@ async function attempt(eng: SttProvider, audio: Buffer, mime: string, filename: 
     const r = await eng.transcribe(audio, mime, filename, hints);
     return { engine: eng.id, name: eng.name, text: r.text.trim(), confidence: r.confidence, ms: Date.now() - t0 } satisfies SttAttempt;
   } catch (e) {
+    noteAiError("stt", e);
     return { engine: eng.id, name: eng.name, text: "", ms: Date.now() - t0, error: e instanceof Error ? e.message.slice(0, 300) : "خطا" };
   }
 }

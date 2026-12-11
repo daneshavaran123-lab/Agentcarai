@@ -1,5 +1,6 @@
 // کمک‌تابع‌های صوتی مشترک بین تماس وب و درگاه تلفن
 
+import { noteAiError } from "./ai-errors";
 import { aiStatus, getTts } from "./ai-services";
 import { textForSpeech } from "./speech-text";
 import { recognize, type SttDetail } from "./stt-hybrid";
@@ -14,6 +15,7 @@ export async function speak(text: string): Promise<{ audio: { mime: string; base
     return { audio: { mime: r.mime, base64: r.audio.toString("base64") }, ms: Date.now() - t0 };
   } catch (e) {
     console.error("TTS failed", e);
+    noteAiError("tts", e);
     return { audio: null, ms: Date.now() - t0 };
   }
 }

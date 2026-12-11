@@ -2,6 +2,7 @@ import { aiStatus, canStoreKeys } from "@/lib/ai-services";
 import { DB_HELP, checkDb } from "@/lib/health";
 import { presetInfo } from "@/lib/providers/http";
 import { diagnoseAi, type Diagnosis } from "@/lib/ai-diagnose";
+import { lastAiErrors } from "@/lib/ai-errors";
 
 export const dynamic = "force-dynamic";
 
@@ -64,6 +65,11 @@ export default async function StatusPage({ searchParams }: { searchParams: Promi
   const help = DB_HELP[db.state];
   const ai = db.state === "ok" ? await aiStatus().catch(() => null) : null;
   const diag = testNow && db.state === "ok" ? await diagnoseAi().catch(() => null) : null;
+  const errors = lastAiErrors();
+  const ago = (m: number) => {
+    return m < 1 ? "همین الان" : m < 60 ? `${m.toLocaleString("fa-IR")} دقیقه پیش` : `${Math.round(m / 60).toLocaleString("fa-IR")} ساعت پیش`;
+  };
+  const LABEL = { llm: "مدل زبانی", stt: "گفتار به متن", tts: "صدا" } as const;
   const env = (k: string) => Boolean(process.env[k]?.trim());
   const preset = presetInfo();
   // سرویس آماده فقط وقتی اثر دارد که در پنل «تنظیمات سرور» انتخاب شده باشد
@@ -143,6 +149,16 @@ export default async function StatusPage({ searchParams }: { searchParams: Promi
           </>
         )}
       </ul>
+      {Object.keys(errors).length > 0 && (
+        <div className="space-y-2">
+          <h2 className="font-bold">آخرین خطاها در گفت‌وگوهای واقعی</h2>
+          <ul className="card">
+            {(Object.keys(errors) as (keyof typeof LABEL)[]).map((k) => (
+              <Row key={k} ok={false} title={`${LABEL[k]} — ${ago(errors[k]!.minutesAgo)}`} detail={<span className="ltr block break-words text-left text-xs">{errors[k]!.message}</span>} />
+            ))}
+          </ul>
+        </div>
+      )}
       {db.state === "ok" && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-3">

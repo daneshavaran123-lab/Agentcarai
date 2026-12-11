@@ -37,6 +37,30 @@ export interface LlmProvider {
   chat(req: ChatRequest): Promise<ChatResponse>;
 }
 
+/**
+ * پیام‌ها را برای همه‌ی مدل‌ها قابل قبول می‌کند:
+ * - بعضی مدل‌ها (مثل Gemini) می‌خواهند گفت‌وگو با پیام کاربر شروع شود، ولی گفت‌وگوی ما با خوشامد دستیار شروع می‌شود؛
+ *   پیش از آن یک پیام کوتاه کاربر گذاشته می‌شود.
+ * - پیام‌های پشت‌سرهم با یک نقش (بدون فراخوانی ابزار) یکی می‌شوند، چون بعضی مدل‌ها نوبت‌های یک‌درمیان می‌خواهند.
+ */
+export function normalizeMessages(messages: ChatMessage[]): ChatMessage[] {
+  const system = messages.filter((m) => m.role === "system");
+  const rest = messages.filter((m) => m.role !== "system");
+  const out: ChatMessage[] = [];
+  for (const m of rest) {
+    const prev = out[out.length - 1];
+    const plain = (x: ChatMessage | undefined) => x && (x.role === "user" || (x.role === "assistant" && !x.tool_calls?.length));
+    if (prev && plain(prev) && plain(m) && prev.role === m.role) {
+      out[out.length - 1] = { ...prev, content: `${prev.content}\n\n${m.content}` } as ChatMessage;
+      continue;
+    }
+    out.push(m);
+  }
+  if (out[0] && out[0].role !== "user") out.unshift({ role: "user", content: "(تماس وصل شد)" });
+  const sys = system.length > 1 ? [{ role: "system" as const, content: system.map((m) => m.content).join("\n\n") }] : system;
+  return [...sys, ...out];
+}
+
 class OpenAICompatibleProvider implements LlmProvider {
   toolMode: "native" | "json";
   model: string;
@@ -56,7 +80,7 @@ class OpenAICompatibleProvider implements LlmProvider {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     Object.assign(headers, authHeaders(env));
 
-    const messages = req.messages.map((m) => {
+    const messages = normalizeMessages(req.messages).map((m) => {
       if (m.role === "assistant" && m.tool_calls?.length) {
         return {
           role: "assistant",

@@ -63,8 +63,9 @@ export type AvatarSettings = {
   talkingVideoId: number | null; // اختیاری: ویدئوی همان شخص در حال صحبت
 };
 
+// شروع کار بدون چهره: صفحه‌ی تماس فقط دکمه‌ی تماس دارد. چهره هر وقت آماده شد از پنل روشن می‌شود.
 export const DEFAULT_AVATAR: AvatarSettings = {
-  enabled: true,
+  enabled: false,
   style: "builtin",
   name: "",
   character: "female",

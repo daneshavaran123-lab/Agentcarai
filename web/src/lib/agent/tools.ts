@@ -154,7 +154,24 @@ async function ensureCustomer(
     const known = await q1<{ phone: string | null }>("SELECT phone FROM customers WHERE id = $1", [customerId]);
     phone = known?.phone ?? null;
   }
-  if (phone) {
+  // مشتری اول اسمش را گفته (رکورد بدون شماره) و حالا شماره داد: همان رکورد شماره می‌گیرد،
+  // یا اگر این شماره مشتری قدیمی است، رکورد بی‌شماره در او ادغام می‌شود (دو مشتری برای یک نفر نماند)
+  let attached = false;
+  if (phone && customerId) {
+    const anon = await q1<{ id: number; name: string | null }>("SELECT id, name FROM customers WHERE id = $1 AND phone IS NULL", [customerId]);
+    if (anon) {
+      const owner = await q1<{ id: number }>("SELECT id FROM customers WHERE phone = $1", [phone]);
+      if (!owner) {
+        await q("UPDATE customers SET phone = $2, name = COALESCE($3, name), last_contact_at = now() WHERE id = $1", [anon.id, phone, name ?? null]);
+        attached = true;
+      } else {
+        await mergeCustomer(anon.id, owner.id);
+        name ??= anon.name ?? undefined;
+        customerId = owner.id;
+      }
+    }
+  }
+  if (phone && !attached) {
     const row = await q1<{ id: number }>(
       `INSERT INTO customers (phone, name, source) VALUES ($1, $2, $3)
        ON CONFLICT (phone) DO UPDATE
@@ -187,6 +204,14 @@ async function ensureCustomer(
     }
   }
   return { id: customerId, phone };
+}
+
+/** همه‌ی سوابق یک مشتری (بی‌شماره) به مشتری دیگر منتقل و رکورد خالی حذف می‌شود */
+async function mergeCustomer(from: number, to: number) {
+  for (const table of ["calls", "car_requests", "appointments", "sell_requests", "callback_requests", "followups"]) {
+    await q(`UPDATE ${table} SET customer_id = $2 WHERE customer_id = $1`, [from, to]);
+  }
+  await q("DELETE FROM customers WHERE id = $1 AND phone IS NULL", [from]);
 }
 
 /** منبع مشتری برای گزارش فروش: source لینک، یا «phone» برای تماس تلفنی */
@@ -334,8 +359,18 @@ const searchCars: Tool = {
     };
     if (fuzzy) result.note = "نتیجه‌ی دقیق پیدا نشد؛ این‌ها نزدیک‌ترین نام‌ها هستند.";
 
+    // مدل خواسته‌شده موجود نیست: خودروهای مشابه (هم‌کلاس و هم‌قیمت با همین مدل در فروش‌های قبلی)
+    if (!cars.length && query) {
+      const similar = await similarCars(words, budgetMax);
+      result.requested_not_in_stock = query;
+      result.similar_cars = similar.map((c) => carForAgent(c));
+      result.hint = similar.length
+        ? `«${query}» الان موجود نیست. صادقانه بگو، بعد بگو چند گزینه‌ی مشابه داریم و similar_cars را معرفی کن (هم‌کلاس یا هم‌قیمت). بپرس برای چه کاری می‌خواهد تا بهترینش را بگویی، و پیشنهاد بده درخواست همین مدل ثبت شود تا با رسیدنش خبرش کنیم.`
+        : `«${query}» الان موجود نیست. صادقانه بگو، بعد کاربرد و بودجه‌اش را بپرس تا با suggest_cars گزینه‌ی مشابه پیشنهاد بدهی، و پیشنهاد بده درخواست همین مدل ثبت شود تا با رسیدنش خبرش کنیم.`;
+    }
+
     // اگر در بودجه چیزی نبود، نزدیک‌ترین گزینه‌ها بالا و پایین بودجه
-    if (!cars.length && budgetMax) {
+    if (!cars.length && budgetMax && !(result.similar_cars as unknown[] | undefined)?.length) {
       const above = await q<CarRow>(
         `SELECT * FROM cars WHERE status = 'available' AND price_toman > $1 ORDER BY price_toman ASC LIMIT 2`,
         [budgetMax],
@@ -366,11 +401,44 @@ const searchCars: Tool = {
 
     await updateCallState(ctx.callId, {
       last_search: Object.fromEntries(Object.entries(args).filter(([, v]) => v != null && v !== "")),
-      last_results: cars.map((c) => c.code),
+      last_results: (cars.length ? cars : ((result.similar_cars as { code: string }[] | undefined) ?? [])).map((c) => c.code),
     });
     return result;
   },
 };
+
+/**
+ * خودروهای موجود شبیه مدلی که موجود نیست: نوع بدنه و قیمت همان مدل از خودروهای فروخته‌شده یا پنهان
+ * (اگر سابقه‌ای نبود و بودجه معلوم بود، فقط بر اساس بودجه)
+ */
+async function similarCars(words: string[], budgetMax: number | undefined): Promise<CarRow[]> {
+  if (!words.length) return [];
+  const like = words.map((_, i) => `search_text LIKE $${i + 1}`).join(" AND ");
+  const ref = await q1<{ body_type: string | null; price: number | null; n: number }>(
+    `SELECT mode() WITHIN GROUP (ORDER BY body_type) AS body_type,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY price_toman) AS price,
+            count(*)::int AS n
+       FROM cars WHERE status IN ('sold', 'hidden') AND ${like}`,
+    words.map((w) => `%${w}%`),
+  );
+  const body = ref?.n ? ref.body_type : null;
+  const price = ref?.n && ref.price ? Math.round(Number(ref.price)) : null;
+  if (!body && !price && !budgetMax) return [];
+  const find = (bodyType: string | null) =>
+    q<CarRow>(
+      `SELECT * FROM cars
+        WHERE status = 'available'
+          AND ($1::text IS NULL OR normalize_fa(coalesce(body_type, '')) = normalize_fa($1))
+          AND ($2::bigint IS NULL OR price_toman BETWEEN $2 * 0.7 AND $2 * 1.3)
+          AND ($3::bigint IS NULL OR price_toman <= $3 * 1.05)
+        ORDER BY abs(coalesce(price_toman, 0) - coalesce($2::bigint, $3::bigint, 0)), price_toman DESC NULLS LAST
+        LIMIT 3`,
+      [bodyType, price, budgetMax ?? null],
+    );
+  const same = await find(body);
+  // هم‌کلاس در این بازه‌ی قیمت نبود: فقط هم‌قیمت
+  return same.length || !body || (!price && !budgetMax) ? same : find(null);
+}
 
 const getCarDetails: Tool = {
   name: "get_car_details",

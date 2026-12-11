@@ -2,7 +2,7 @@
 // هوشمند نیست؛ فقط کلمات کلیدی را تشخیص می‌دهد تا بشود کل مسیر (جستجو، ثبت مشتری، وقت بازدید و ...) را امتحان کرد.
 // برای استفاده‌ی واقعی LLM_PROVIDER را روی openai بگذارید و سرویس ایرانی را وصل کنید.
 
-import { normalizeFa, toFaDigits } from "../persian";
+import { formatPhone, normalizeFa, toFaDigits } from "../persian";
 import { NUM_WORDS, parseAmounts } from "../amounts";
 import type { ChatMessage } from "../providers/llm";
 
@@ -57,6 +57,87 @@ const NO_DATA = /(گارانتی|وارانتی|ضمانت|تعمیر|اورها
 /** پرسیدن اینکه آدم است یا ربات */
 const ASK_HUMAN = /(ربات|هوش مصنوعی|ادمی(د|ن)?(\s|$|\?|؟)|ادم هستی|ادم هستید|انسانی(د)?(\s|$|\?|؟)|انسان هستی|واقعی هستی|واقعی هستید)/;
 
+/** پرسیدن اسم، مثل فروشنده: زود، طبیعی و فقط یک بار */
+const ASK_NAME = "راستی، اسم شریفتون؟";
+const NAME_ASKED = /(اسم شریفتون|با کی صحبت می‌کنم|به نام کی|اسم و شماره)/;
+const NOTIFY_OFFERED = /خبرتون (کنیم|می‌کنیم)/;
+const YES = /^(بله|بلی|اره|اری|باشه|حتما|اوکی|ok|لطفا|ممنون میشم|خوبه|اوهوم|چشم)(\s|$|،|!|\.)/;
+/** کلمه‌هایی که اسم نیستند (در جواب «اسمتون؟» یا کنار شماره) */
+const NOT_NAME = new Set(
+  [
+    "سلام", "ممنون", "مرسی", "بله", "اره", "باشه", "حتما", "هستم", "هست", "هستش", "است", "اسمم", "اسم", "اسمه", "نام", "نامم",
+    "من", "شماره", "شمارم", "شماره م", "شمارمم", "موبایل", "موبایلم", "و", "هم", "به", "خوبم", "علیکم", "وقت", "بخیر", "عزیز",
+    "دنبال", "ماشین", "خودرو", "میخوام", "می", "خوام", "دارین", "دارید", "لطفا", "بفرمایید", "اینه", "اینم", "این", "خیلی",
+    "یه", "یک", "نه", "خیر", "نمیگم", "نمی", "گم", "چرا", "لازمه", "لازم", "بعدا", "فعلا", "مهم", "نیست", "چه", "چی", "کار", "قیمت",
+    "رو", "را", "با", "از", "که", "تا", "در", "ها", "اینها", "اون", "اونا", "کدوم", "مقایسه", "بهتره", "کن", "کنید",
+  ].map(normalizeFa),
+);
+
+/** متن برای خواندن اسم: رقم انگلیسی و ی/ک فارسی، ولی «آ» حفظ شود */
+const light = (t: string) => t.replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/ي/g, "ی").replace(/ك/g, "ک").replace(/[‌‍]/g, " ");
+
+/** strict: کل پیام باید همان اسم باشد (جواب کوتاه به «اسم شریفتون؟»)، نه جمله‌ای که اتفاقاً با چند کلمه شروع شده */
+function tidyName(raw: string, strict = false): string | undefined {
+  const all = raw.split(/\s+/).filter(Boolean);
+  const stop = (w: string) => NOT_NAME.has(normalizeFa(w));
+  const start = all.findIndex((w) => !stop(w));
+  if (start < 0) return undefined;
+  const words: string[] = [];
+  const rest = all.slice(start);
+  for (const w of rest) {
+    if (stop(w)) break;
+    words.push(w.replace(/(?<=[او])ست$/, ""));
+  }
+  if (strict && rest.slice(words.length).some((w) => !stop(w))) return undefined;
+  if (!words.length || words.length > 3 || words.some((w) => !/^[آ-ی]{2,}$/.test(w))) return undefined;
+  const name = words.join(" ");
+  if (BRANDS.some((b) => normalizeFa(name).includes(b))) return undefined;
+  return name;
+}
+
+/**
+ * اسم مشتری از یک پیام: «اسمم رضاست»، «خانم احمدی هستم»، یا (فقط وقتی همین الان اسمش را پرسیدیم) «رضایی هستم» و «رضا رضایی».
+ * عنوان «آقا/خانم» فقط اگر خود مشتری گفته باشد.
+ */
+export function nameFrom(content: string, justAsked: boolean): { name: string; title?: string } | null {
+  const t = light(content).replace(/(?:\+?98|0)?9\d{9}/g, " ").replace(/[،,.!؟?:]/g, " ").replace(/\s+/g, " ").trim();
+  const titled = t.match(/(آقای|اقای|خانم|خانوم)\s+([آ-ی]{2,}(?:\s[آ-ی]{2,})?)/);
+  if (titled) {
+    const name = tidyName(titled[2]);
+    if (name) return { name, title: /خان/.test(titled[1]) ? "خانم" : "آقای" };
+  }
+  const said = t.match(/(?:اسمم|اسم من|نامم|نام من|به نام)\s+(?:هم\s+)?([آ-ی]{2,}(?:\s[آ-ی]{2,}){0,2})/);
+  if (said) {
+    const name = tidyName(said[1].replace(/\s+(هست|هستش|است|ه)$/, ""));
+    if (name) return { name };
+  }
+  if (!justAsked || /[؟?]/.test(content)) return null;
+  const name = tidyName(t.replace(/\s+(هستم|هستش|هست)$/, ""), true);
+  return name ? { name } : null;
+}
+
+const assistantText = (m: ChatMessage | undefined) => (m?.role === "assistant" ? m.content ?? "" : "");
+
+/** اسمی که در این گفت‌وگو یا تماس قبلی گفته شده */
+function knownName(messages: ChatMessage[], system: string): { name: string; title?: string } | null {
+  const saved = system.match(/"customer_name":"([^"]+)"/)?.[1] ?? system.match(/\(نام: ([^)]+)\)/)?.[1];
+  let found: { name: string; title?: string } | null = saved ? { name: saved } : null;
+  let prev: ChatMessage | undefined;
+  for (const m of messages) {
+    if (m.role === "user" && !/^\[(نتیجه‌ی ابزار|بررسی خودکار)/.test(m.content ?? "")) {
+      const n = nameFrom(m.content ?? "", NAME_ASKED.test(assistantText(prev)));
+      if (n) found = n.title || !found?.title ? n : found;
+    }
+    if (m.role !== "system") prev = m;
+  }
+  return found;
+}
+
+const nameAsked = (messages: ChatMessage[]) => messages.some((m) => NAME_ASKED.test(assistantText(m)));
+
+/** «خوشبختم خانم احمدی» فقط وقتی خودش عنوان گفته؛ وگرنه بدون عنوان حدسی */
+const nice = (n: { name: string; title?: string } | null) => (n?.title ? `خوشبختم ${n.title} ${n.name}.` : "خوشبختم.");
+
 function lastNonSystem(messages: ChatMessage[]) {
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role !== "system") return messages[i];
   return null;
@@ -77,7 +158,21 @@ function describe(c: CarLite) {
   return `${c.title}${c.year ? ` مدل ${toFaDigits(c.year)}` : ""}، ${c.mileage_text}، ${price}`;
 }
 
-function replyToToolResult(name: string, r: Record<string, unknown>): string {
+/** آنچه از این گفت‌وگو می‌دانیم، برای انتخاب سؤال بعدی (هر بار فقط یک سؤال) */
+type Known = { who: { name: string; title?: string } | null; askedName: boolean; usage: boolean; shown: boolean; chat: boolean };
+
+/** سؤال بعدی فروشنده بعد از گرفتن اسم */
+function nextAfterName(k: Known): string {
+  if (!k.shown) return "بفرمایید، دنبال چه خودرویی هستید و بیشتر برای چه کاری می‌خواید؟";
+  if (!k.usage) return "برای چه کاری بیشتر می‌خواید؟ شهری، خانوادگی، سفر یا کار؟ که اگه گزینه‌ی مناسب‌تری هم داشتیم بگم.";
+  return "اگه بخواید یه وقت بازدید بذاریم تا از نزدیک ببینید؛ چه روزی براتون مناسبه؟";
+}
+
+const listCars = (cars: CarLite[]) =>
+  cars.length === 1 ? describe(cars[0]) : cars.map((c, i) => `${["اول", "دوم", "سوم"][i]}، ${describe(c)}`).join("؛ ");
+
+function replyToToolResult(name: string, r: Record<string, unknown>, k: Known): string {
+  const askName = !k.who && !k.askedName;
   // تأیید پیش از ثبت: سؤال را عیناً بپرس
   if (r.status === "needs_confirmation" && typeof r.ask === "string") return reply(r.ask);
   if (r.error) {
@@ -92,12 +187,31 @@ function replyToToolResult(name: string, r: Record<string, unknown>): string {
     case "search_cars": {
       const cars = (r.cars as CarLite[]) ?? [];
       if (cars.length === 1) {
+        if (askName) return reply(`بله، ${describe(cars[0])}. اگه بخواید می‌تونید از نزدیک ببینیدش. ${ASK_NAME}`);
+        if (!k.usage) {
+          return reply(
+            `بله، ${describe(cars[0])}. برای چه کاری بیشتر می‌خواید؟ که اگه گزینه‌ی مناسب‌تری هم داشتیم بگم، یا براتون وقت بازدید بذارم.`,
+          );
+        }
         return reply(`بله، ${describe(cars[0])}. دوست دارید از نزدیک ببینیدش؟ اگر بخواید براتون وقت بازدید می‌ذارم.`);
       }
       if (cars.length) {
         const [a, b] = cars;
+        const head = `${toFaDigits(cars.length)} مورد داریم. ${describe(a)}.${b ? ` همچنین ${describe(b)}.` : ""}`;
+        if (askName) return reply(`${head} هر کدوم رو بخواید می‌تونید از نزدیک ببینید. ${ASK_NAME}`);
+        return reply(`${head} کدوم رو بیشتر می‌پسندید؟ اگر بخواید براتون وقت بازدید می‌ذارم.`);
+      }
+      // مدل خواسته‌شده نیست: مثل فروشنده، مشابهش را پیشنهاد بده
+      const similar = ((r.similar_cars as CarLite[]) ?? []).slice(0, 3);
+      if (similar.length) {
+        const follow = !k.usage ? "برای چه کاری بیشتر می‌خواید؟ تا بگم کدومش به کارتون میاد." : askName ? ASK_NAME : "کدومش براتون جالب‌تره؟";
         return reply(
-          `${toFaDigits(cars.length)} مورد داریم. ${describe(a)}.${b ? ` همچنین ${describe(b)}.` : ""} کدوم رو بیشتر می‌پسندید؟ اگر بخواید براتون وقت بازدید می‌ذارم.`,
+          `متأسفانه الان این مدل رو نداریم، ولی چند مورد مشابه دارم: ${listCars(similar)}. می‌تونید تشریف بیارید از نزدیک ببینید؛ اگه هم بخواید، با رسیدن خود این مدل خبرتون می‌کنیم. ${follow}`,
+        );
+      }
+      if (r.requested_not_in_stock && !((r.alternatives_above_budget as unknown[]) ?? []).length) {
+        return reply(
+          "متأسفانه الان این مدل رو نداریم. برای چه کاری و با چه بودجه‌ای می‌خواید؟ تا از موجودی، مشابهش رو پیشنهاد بدم. اگه هم بخواید، با رسیدنش خبرتون می‌کنیم.",
         );
       }
       const alt = ((r.alternatives_above_budget as CarLite[]) ?? [])[0];
@@ -114,7 +228,9 @@ function replyToToolResult(name: string, r: Record<string, unknown>): string {
         );
       }
       const lines = list.map((c, i) => `${["اول", "دوم", "سوم"][i]}، ${describe(c)}${c.why?.length ? `؛ ${c.why.slice(0, 2).join(" و ")}` : ""}.`);
-      return reply(`با توجه به نیازتون این‌ها رو پیشنهاد می‌کنم: ${lines.join(" ")} اگر بخواید مقایسه‌شون می‌کنم، یا برای دیدن از نزدیک وقت بذاریم.`);
+      return reply(
+        `با توجه به نیازتون این‌ها رو پیشنهاد می‌کنم: ${lines.join(" ")} اگر بخواید مقایسه‌شون می‌کنم، یا برای دیدن از نزدیک وقت بذاریم.${askName ? ` ${ASK_NAME}` : ""}`,
+      );
     }
     case "compare_cars": {
       const diffs = (r.differences as string[]) ?? [];
@@ -130,9 +246,11 @@ function replyToToolResult(name: string, r: Record<string, unknown>): string {
     }
     case "save_customer_info":
       if (r.confirmed) return reply("ممنون، ثبت شد. اگر بخواید وقت بازدید هم هماهنگ می‌کنیم.");
+      // فقط اسم (هنوز شماره نداده): خوشامد و سؤال بعدی فروش
+      if (!r.phone) return reply(`${nice(k.who)} ${nextAfterName(k)}`);
       return reply(
         r.phone_spoken
-          ? `ممنون، اطلاعاتتون ثبت شد. شماره‌ی ${String(r.phone_spoken)}، درسته؟ اگر بخواید وقت بازدید هم هماهنگ می‌کنیم.`
+          ? `ممنون، اطلاعاتتون ثبت شد. شماره‌ی ${k.chat ? toFaDigits(formatPhone(String(r.phone))) : String(r.phone_spoken)}، درسته؟ اگر بخواید وقت بازدید هم هماهنگ می‌کنیم.`
           : "ممنون، ثبت شد. لطفاً شماره‌ی موبایلتون رو هم بفرمایید.",
       );
     case "book_appointment":
@@ -178,6 +296,22 @@ function findTime(text: string): string | null {
   return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
 }
 
+function known(messages: ChatMessage[], system: string): Known {
+  const userText = normalizeFa(
+    messages
+      .filter((m) => m.role === "user" && !/^\[(نتیجه‌ی ابزار|بررسی خودکار)/.test(m.content ?? ""))
+      .map((m) => m.content ?? "")
+      .join(" "),
+  );
+  return {
+    who: knownName(messages, system),
+    askedName: nameAsked(messages),
+    usage: usageIn(userText).length > 0 || /"usage":"/.test(system),
+    shown: /"last_results":\["/.test(system) || messages.some((m) => /^\[نتیجه‌ی ابزار (search_cars|suggest_cars)\]/.test(m.content ?? "")),
+    chat: system.includes("نوع گفت‌وگو: گفت‌وگوی متنی"),
+  };
+}
+
 export function mockChat(messages: ChatMessage[]): string {
   const system = messages.find((m) => m.role === "system")?.content ?? "";
 
@@ -205,10 +339,13 @@ export function mockChat(messages: ChatMessage[]): string {
     } catch {
       /* نتیجه‌ی بریده‌شده */
     }
-    return replyToToolResult(toolMatch[1], r);
+    return replyToToolResult(toolMatch[1], r, known(messages, system));
   }
 
   const text = normalizeFa(content);
+  const prevAssistant = assistantText(messages.slice(0, messages.lastIndexOf(last)).reverse().find((m) => m.role !== "system"));
+  const justAskedName = NAME_ASKED.test(prevAssistant);
+  const who = knownName(messages, system);
   const knownPhone = system.match(/"customer_phone":"(\d+)"/)?.[1] ?? system.match(/شماره‌ی تماس‌گیرنده: (0\d{10})/)?.[1];
   const lastResults = system.match(/"last_results":\[([^\]]*)\]/)?.[1]?.match(/"([^"]+)"/)?.[1];
 
@@ -229,11 +366,31 @@ export function mockChat(messages: ChatMessage[]): string {
 
   const phone = text.match(/(?:\+?98|0)?9\d{9}/)?.[0];
   if (phone) {
-    const name = (
-      text.match(/(?:اسمم|اسم من|نامم)\s+([آ-ی]{2,}(?:\s[آ-ی]{2,})?)/)?.[1] ??
-      text.match(/(?:^|\s)من\s+([آ-ی]{2,}(?:\s[آ-ی]{2,})?)\s+هستم/)?.[1]
-    )?.replace(/\s*(هست|هستم|است|ه)$/, "");
-    return tool("save_customer_info", { phone, ...(name ? { name } : {}) });
+    const name = nameFrom(content, justAskedName)?.name ?? who?.name;
+    return tool("save_customer_info", {
+      phone,
+      ...(name ? { name } : {}),
+      ...(NOTIFY_OFFERED.test(prevAssistant) ? { notify_when_available: true } : {}),
+    });
+  }
+
+  // «باشه» به پیشنهاد «با رسیدنش خبرتون کنیم»
+  if (YES.test(text) && NOTIFY_OFFERED.test(prevAssistant)) {
+    if (knownPhone) {
+      return tool("save_customer_info", { phone: knownPhone, notify_when_available: true, ...(who ? { name: who.name } : {}) });
+    }
+    return reply(
+      who
+        ? "حتماً. شماره‌ی موبایلتون رو بفرمایید تا به محض رسیدنش خبرتون کنیم."
+        : "حتماً. اسم و شماره‌ی موبایلتون رو بفرمایید تا به محض رسیدنش خبرتون کنیم.",
+    );
+  }
+
+  // جواب «اسم شریفتون؟»: اسم ثبت شود (بدون شماره هم) و گفت‌وگو ادامه پیدا کند
+  if (justAskedName) {
+    const n = nameFrom(content, true);
+    const more = parseAmounts(content).some((a) => a >= 1e7) || BRANDS.some((b) => text.includes(b)) || usageIn(text).length > 0;
+    if (n && !more) return tool("save_customer_info", { name: n.name });
   }
 
   // تخفیف و قیمت نهایی: قول نده، به کارشناس و بازدید حضوری ارجاع بده
@@ -300,7 +457,7 @@ export function mockChat(messages: ChatMessage[]): string {
     if (!budget.length) {
       return reply(
         usage.length
-          ? "حتماً کمکتون می‌کنم. بودجه‌تون حدوداً چقدره؟ و بیشتر داخل شهر استفاده می‌کنید یا سفر هم زیاد میرید؟"
+          ? "حتماً کمکتون می‌کنم. بودجه‌تون حدوداً چقدره؟ تا از موجودی بهترین گزینه‌ها رو براتون پیدا کنم."
           : "حتماً. بودجه‌تون حدوداً چقدره و بیشتر برای چه کاری می‌خواید، شهری، خانوادگی یا کار؟",
       );
     }
@@ -332,6 +489,9 @@ export function mockChat(messages: ChatMessage[]): string {
     return tool("search_cars", args);
   }
 
-  if (text.includes("سلام")) return reply("سلام، خوش اومدید. دنبال چه خودرویی هستید و بودجه‌تون حدوداً چقدره؟");
+  if (text.includes("سلام")) {
+    if (!who && !nameAsked(messages)) return reply("سلام، خوش اومدید، در خدمتم. با کی صحبت می‌کنم؟");
+    return reply("سلام، خوش اومدید. دنبال چه خودرویی هستید و بیشتر برای چه کاری می‌خواید؟");
+  }
   return reply("متوجه شدم. برای اینکه بهتر راهنمایی‌تون کنم، بودجه‌تون حدوداً چقدره و دنبال چه نوع خودرویی هستید؟");
 }

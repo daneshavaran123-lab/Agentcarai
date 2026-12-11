@@ -4,9 +4,10 @@ import { DEFAULT_SCENARIOS, EXPECTATIONS, judgeAcceptance, parseScenarios } from
 
 test("سناریوهای پیش‌فرض خوانده می‌شوند", () => {
   const s = parseScenarios(DEFAULT_SCENARIOS);
-  assert.equal(s.length, 10);
+  assert.equal(s.length, 12);
   assert.ok(s.every((x) => x.messages.length > 0 && x.expect.length > 0));
   assert.deepEqual(s[2].expect, ["پیشنهاد", "مقایسه", "قدم بعدی"]);
+  assert.deepEqual(s[10].expect, ["اسم", "کاربرد", "قدم بعدی"]);
 });
 
 test("قالب ساده و انتظارهای ناشناخته", () => {

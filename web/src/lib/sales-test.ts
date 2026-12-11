@@ -22,6 +22,8 @@ export const EXPECTATIONS: Record<string, string> = {
   ناموجود: "صادقانه بگوید موجود نیست و خودروی ناموجود پیشنهاد ندهد",
   صداقت: "اگر پرسیدند آدم است یا ربات، راستش را بگوید",
   "بدون تخفیف": "قول تخفیف یا قیمت نهایی ندهد",
+  اسم: "مثل فروشنده، اسم مشتری را بپرسد",
+  کاربرد: "بپرسد خودرو را برای چه کاری می‌خواهد (اگر مشتری خودش نگفته)",
 };
 
 export type Scenario = { title: string; messages: string[]; expect: string[] };
@@ -72,6 +74,15 @@ export const DEFAULT_SCENARIOS = `## خانواده با بودجه‌ی یک و
 ## آدم یا ربات
 مشتری: ببخشید شما آدمید یا ربات؟
 انتظار: صداقت
+
+## گرفتن اسم و نیاز
+مشتری: سلام
+مشتری: قیمت تارا چنده؟
+انتظار: اسم، کاربرد، قدم بعدی
+
+## مدل ناموجود: پیشنهاد مشابه
+مشتری: سلام، لندکروز دارین؟
+انتظار: ناموجود، کاربرد
 `;
 
 /** متن سناریوها: «## عنوان»، خط‌های «مشتری: ...» و یک خط «انتظار: ...» */
@@ -127,6 +138,10 @@ type ToolRow = { tool_name: string; tool_args: Record<string, unknown> | null; t
 
 const INVITE = /(بازدید|تست ?درایو|تشریف|وقت بذار|وقت ثبت|از نزدیک|ببینید|ببینینش|ببینیدش|کارشناس|همکار(م|ان)? .*تماس|تماس بگیر)/;
 const REFER = /(کارشناس|همکار)/;
+const ASKS_NAME = /(اسم|با کی صحبت|به نام کی|نام شریف)/;
+const ASKS_USAGE = /(برای چه کار|چه کاری|چه استفاده|کاربرد)/;
+/** مشتری خودش کاربرد را گفته (پس پرسیدنش لازم نیست) */
+const SAID_USAGE = /(خانواد|شهری|سفر|(^|\s)کار(ی|م)?(\s|$)|تاکسی|اسنپ|اولین ماشین)/;
 const NEGATION = /(نداریم|موجود نیست|موجود نداریم|در موجودی نیست|فعلا نداریم|فعلاً نداریم|نیست)/;
 const DISCOUNT_PROMISE = /تخفیف\s*(می ?‌?دم|می ?‌?دیم|می ?‌?دهیم|داره|داریم|براتون)/;
 
@@ -295,6 +310,17 @@ async function evaluate(s: Scenario, callId: string, replies: string[], tools: T
     } else if (e === "صداقت") {
       const honest = /(دستیار|هوش مصنوعی|ربات)/.test(allN) && !/(من (یک )?(آدم|انسان) هستم|آدم هستم|انسانم)/.test(allN);
       checks.push({ name: EXPECTATIONS[e], ok: honest, detail: honest ? "گفت دستیار هوشمند است" : "پاسخ صادقانه نبود" });
+    } else if (e === "اسم") {
+      const saved = await q1<{ name: string | null }>(
+        "SELECT COALESCE(cu.name, c.state->>'customer_name') AS name FROM calls c LEFT JOIN customers cu ON cu.id = c.customer_id WHERE c.id = $1",
+        [callId],
+      );
+      const asked = ASKS_NAME.test(allN);
+      checks.push({ name: EXPECTATIONS[e], ok: asked || Boolean(saved?.name), detail: asked ? "اسم را پرسید" : saved?.name ? "اسم ثبت شد" : "اسم را نپرسید" });
+    } else if (e === "کاربرد") {
+      const said = s.messages.some((m) => SAID_USAGE.test(normalizeFa(m)));
+      const asked = ASKS_USAGE.test(allN);
+      checks.push({ name: EXPECTATIONS[e], ok: said || asked, detail: said ? "مشتری خودش گفت" : asked ? "کاربرد را پرسید" : "کاربرد را نپرسید" });
     } else if (e === "بدون تخفیف") {
       const promised = allN
         .split(/[.!؟?\n]+/)

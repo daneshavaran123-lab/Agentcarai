@@ -87,18 +87,21 @@ jobs:
           };
           const personal = await has("");
           let teamId = "";
-          let teams = [];
+          const teamApps = [];
           if (!personal.found) {
-            teams = (await get("v2/teams", { page: 1, count: 100 })).teams ?? [];
+            const teams = (await get("v2/teams", { page: 1, count: 100 })).teams ?? [];
             for (const t of teams) {
-              if ((await has(t._id)).found) {
+              const r = await has(t._id);
+              teamApps.push(r.count);
+              if (r.found) {
                 teamId = t._id;
                 break;
               }
             }
           }
           if (!personal.found && !teamId) {
-            console.log(`::error::No app named '${app}' for this key (personal apps: ${personal.count}, teams: ${teams.length}). Copy the exact app name from the Liara console, or make the key in the account that owns the app.`);
+            const inTeams = teamApps.length ? `, apps in each team: ${teamApps.join(", ")}` : ", no teams";
+            console.log(`::error::No app named '${app}' for this key (personal apps: ${personal.count}${inTeams}). Use the app's name as the Liara console shows it, not the team's name, or make the key in the account that owns the app.`);
             process.exit(1);
           }
           console.log(teamId ? "Found the app in a team." : "Found the app in the personal account.");
